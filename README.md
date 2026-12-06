@@ -23,7 +23,7 @@ The debug APK is in `app/build/outputs/apk/debug/`. A regular install lets you t
 
 ## Optional device management
 
-Device-owner enrollment can protect the launcher from removal and suspend selected apps. Local administrators can edit the blocked list or restore Recents using their admin code. Android reports installs asynchronously, so a newly installed app can briefly open before suspension. Standard app suspension does not prevent downloads.
+Device-owner enrollment can protect the launcher from removal and suspend selected apps. Local administrators can edit the blocked list using their admin code. In locally managed mode, **Other apps → Boring Home → Clear all apps** closes eligible managed app screens and returns to Home. Recents stays disabled. The default dialer is excluded and background services can continue running. Android reports installs asynchronously, so a newly installed app can briefly open before suspension. Standard app suspension does not prevent downloads.
 
 Test enrollment and recovery on a disposable emulator first. Keep the recovery code, signing keys and provisioning files private. The public build includes no personal enrollment data. The optional manager service and Samsung-specific integration are documented in the [management guide](approvals/README.md).
 

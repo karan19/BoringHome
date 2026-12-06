@@ -10,6 +10,12 @@ import kotlin.math.abs
 internal class SwipePageLayout(context: Context) : LinearLayout(context) {
     var canSwipe: (right: Boolean) -> Boolean = { false }
     var changePage: (right: Boolean) -> Unit = {}
+
+    fun showHomePhoto(home: Boolean) {
+        if (home && PhotoRotation.hasPhotos(context)) background = null
+        else setBackgroundColor(android.graphics.Color.BLACK)
+    }
+
     private var startX = 0f
     private var startY = 0f
     private var horizontal = false

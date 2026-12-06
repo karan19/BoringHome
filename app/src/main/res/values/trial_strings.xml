@@ -24,6 +24,7 @@
     <string name="trial_quiet_note">Keep calls and important conversations available. Silence routine groups in WhatsApp if you wish. This launcher does not read or change your notifications.</string>
     <string name="trial_about">About Boring Home</string>
     <string name="trial_about_text">Developed by Karan Kanchetty\nVersion %1$s\n\nBased on Olauncher by Tanuj (@tanujnotes) and contributors.\n\nGNU GPL version 3</string>
+    <string name="manager_recovery">Manager recovery</string>
     <string name="trial_source">Source code</string>
     <string name="trial_source_url" translatable="false">https://github.com/karan19/BoringHome</string>
     <string name="trial_install_app">Set up %1$s</string>
@@ -119,9 +120,13 @@
     <string name="block_named_app">Block %1$s?</string>
     <string name="allow_named_app">Allow %1$s?</string>
     <string name="local_policy_failed">Android could not confirm the change. Check the rule and try again.</string>
-    <string name="disable_recents">Disable Recents</string>
-    <string name="restore_recents">Restore Recents</string>
-    <string name="recents_failed">Android could not change Recents. Check navigation settings and try again.</string>
+    <string name="clear_all_apps">Clear all apps</string>
+    <string name="clear_apps_failed">Could not close all app screens. Return Home and try again.</string>
+    <string name="recents_failed">Android could not apply managed navigation.</string>
     <string name="home_move_up">Move up</string>
     <string name="home_move_down">Move down</string>
+    <plurals name="decision_seconds">
+        <item quantity="one">%1$d second to decide</item>
+        <item quantity="other">%1$d seconds to decide</item>
+    </plurals>
 </resources>

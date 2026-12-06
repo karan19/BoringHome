@@ -80,12 +80,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         prefs = Prefs(this)
-        // Personal trial: a static dark surface and no wallpaper jobs or engagement prompts.
+        // Keep the upstream online wallpaper job disabled.
         prefs.appTheme = AppCompatDelegate.MODE_NIGHT_YES
         prefs.dailyWallpaper = false
         WorkManager.getInstance(this).cancelUniqueWork(Constants.WALLPAPER_WORKER_NAME)
         AppCompatDelegate.setDefaultNightMode(prefs.appTheme)
         super.onCreate(savedInstanceState)
+        if (app.olauncher.ui.PhotoRotation.hasPhotos(this)) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setBackgroundDrawableResource(android.R.color.transparent)
+            app.olauncher.ui.PhotoRotation.schedule(this)
+        }
         if (prefs.boldFont) theme.applyStyle(R.style.BoldFontOverlay, true)
         if (isEinkDisplay() || isSystemAnimationsDisabled()) theme.applyStyle(R.style.NoAnimationOverlay, true)
         binding = ActivityMainBinding.inflate(layoutInflater)

@@ -25,8 +25,8 @@ android {
         applicationId "app.boring.olauncher"
         minSdkVersion 24
         targetSdkVersion 36
-        versionCode 133
-        versionName "v6.11.7-boring-home"
+        versionCode 142
+        versionName "v6.11.16-boring-home"
 
         resourceConfigurations += ["en", "ar", "cs", "da", "de", "el", "es-rES", "es-rUS", "fa", "fi", "fr", "iw", "hi", "hr", "hu", "in", "it", "ja", "ko", "nb", "nl", "pl", "pt-rBR", "ro", "ru-rRU", "sv", "th", "tr", "uk", "vi", "zh", "zh-rTW"]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

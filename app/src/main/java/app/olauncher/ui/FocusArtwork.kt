@@ -31,7 +31,6 @@ internal class FocusArtwork(private val context: Context) {
     }
 
     fun draw(canvas: Canvas, width: Int, height: Int) {
-        canvas.drawColor(Color.BLACK)
         if (width <= 0 || height <= 0) return
         // Reserve the upper clock band and the lower Samsung unlock/charging area.
         val top = height * .19f
@@ -49,6 +48,16 @@ internal class FocusArtwork(private val context: Context) {
             val x = left + (i % columns) * pitch
             val y = gridTop + (i / columns) * pitch
             val earned = i < filled
+            // A fine edge keeps each square visible against stadium lights.
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = (side * .07f).coerceAtLeast(2f)
+            paint.color = 0x99000000.toInt()
+            canvas.drawRect(x, y, x + side, y + side, paint)
+            if (!earned) {
+                paint.style = Paint.Style.FILL
+                paint.color = 0x88000000.toInt()
+                canvas.drawRect(x, y, x + side, y + side, paint)
+            }
             paint.style = if (earned) Paint.Style.FILL else Paint.Style.STROKE
             paint.strokeWidth = (side * .035f).coerceAtLeast(1f)
             paint.color = if (earned) Color.WHITE else Color.LTGRAY

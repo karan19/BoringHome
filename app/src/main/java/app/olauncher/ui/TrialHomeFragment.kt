@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
 import android.telecom.TelecomManager
 import android.view.Gravity
@@ -153,6 +154,7 @@ class TrialHomeFragment : BaseFragment() {
 
     private fun render(): ScrollView {
         focusAction { focus.current() }
+        root.showHomePhoto(page == Page.HOME)
         root.removeAllViews()
         counters.clearViews()
         val essentialsPage = page == Page.HOME || page == Page.WIDGETS
@@ -169,6 +171,7 @@ class TrialHomeFragment : BaseFragment() {
             if (essentialsPage) Color.WHITE else Color.LTGRAY)
         ViewCompat.setAccessibilityHeading(heading, true)
         if (essentialsPage) {
+            if (page == Page.HOME) heading.gravity = Gravity.CENTER_HORIZONTAL
             heading.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             heading.layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                 setMargins(edge, edge, edge, 0)
@@ -205,6 +208,7 @@ class TrialHomeFragment : BaseFragment() {
             val viewport = bottom - top - scroll.paddingTop - scroll.paddingBottom
             if (firstPage.minimumHeight != viewport) firstPage.minimumHeight = viewport
         }
+        firstPage.addView(android.widget.Space(requireContext()), LinearLayout.LayoutParams(1, 0, 1f))
         slots(firstPage, scroll, "essential", 8)
         firstPage.addView(android.widget.Space(requireContext()), LinearLayout.LayoutParams(1, 0, 1f))
 
@@ -221,9 +225,17 @@ class TrialHomeFragment : BaseFragment() {
             secondary.visibility = if (secondaryExpanded) View.VISIBLE else View.GONE
             if (secondaryExpanded) scroll.post { scroll.smoothScrollBy(0, dp(64)) }
         }
+        centerHomeRow(toggle)
         ViewCompat.setStateDescription(toggle, stateLabel())
-        action(secondary, getString(R.string.trial_app_name), 20) { navigate(Page.CONTROLS) }
+        centerHomeRow(action(secondary, getString(R.string.trial_app_name), 20) { navigate(Page.CONTROLS) })
         slots(secondary, scroll, "secondary", 4)
+    }
+
+    private fun centerHomeRow(row: TextView) {
+        row.gravity = Gravity.CENTER
+        row.minHeight = dp(48)
+        row.setPadding(dp(12), dp(6), dp(12), dp(6))
+        row.setShadowLayer(dp(3).toFloat(), 0f, 1f, Color.BLACK)
     }
 
     private fun slots(parent: LinearLayout, scroll: ScrollView, group: String, count: Int) {
@@ -258,8 +270,9 @@ class TrialHomeFragment : BaseFragment() {
                 .setNegativeButton(android.R.string.cancel, null).show()
         }
         val label = selected?.label?.toString() ?: "＋"
-        action(parent, label, 23) { if (selected == null) choose() else launch(selected) }
+        action(parent, label, 20) { if (selected == null) choose() else launch(selected) }
             .apply {
+                centerHomeRow(this)
                 if (selected == null) contentDescription = getString(R.string.trial_slot, index + 1)
                 reorder.bind(this, selected != null, ::choose)
             }
@@ -555,34 +568,19 @@ class TrialHomeFragment : BaseFragment() {
         if (localManaged && android.os.Build.VERSION.SDK_INT >= 28) {
             val navigation = ManagedNavigation(requireContext())
             if (navigation.available) {
-                val enable = !navigation.enabled
-                val label = getString(if (enable) R.string.disable_recents else R.string.restore_recents)
-                action(list, label, 21) {
-                    dialog = app.olauncher.management.ManagerRecovery(requireContext()).authorizeChange(label) {
-                        try {
-                            navigation.setEnabled(requireActivity(), enable)
-                            render()
-                        } catch (_: RuntimeException) {
-                            Toast.makeText(requireContext(), R.string.recents_failed, Toast.LENGTH_LONG).show()
-                        }
-                    }
+                action(list, getString(R.string.clear_all_apps), 21) {
+                    val targets = apps.map { it.applicationInfo.packageName }.toSet() - setOfNotNull(phonePackage)
+                    if (navigation.closeAppTasks(targets)) navigate(Page.HOME)
+                    else Toast.makeText(requireContext(), R.string.clear_apps_failed, Toast.LENGTH_LONG).show()
                 }
             }
         }
         action(list, "Scheduled access", 21) { schedule.configure { dialog = it; it.show() } }
         action(list, getString(R.string.trial_tools), 21) { navigate(Page.TOOLS) }
-        if (managed) action(list, "Manager recovery", 21) {
-            dialog = app.olauncher.management.ManagerRecovery(requireContext()).prompt()
-        }
         if (managed && !localManaged) action(list, getString(R.string.managed_app_requests), 21) {
             open(Intent(requireContext(), app.olauncher.management.RequestsActivity::class.java))
         }
         text(list, getString(if (managed) R.string.managed_home_status else R.string.trial_status), 17, Color.LTGRAY)
-        action(list, getString(R.string.focus_wallpaper), 21) {
-            open(Intent(android.app.WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(
-                android.app.WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
-                android.content.ComponentName(requireContext(), FocusWallpaper::class.java)))
-        }
         val monitoring = focus.monitoringEnabled
         action(list, getString(if (monitoring) R.string.trial_pause_away else R.string.trial_resume_away), 21) {
             focusAction {
@@ -603,12 +601,18 @@ class TrialHomeFragment : BaseFragment() {
         action(list, getString(R.string.trial_switch_home), 21) { open(Intent(Settings.ACTION_HOME_SETTINGS)) }
         action(list, getString(R.string.trial_quiet_settings), 21) { quietSettings() }
         action(list, getString(R.string.trial_about), 21) {
-            dialog = AlertDialog.Builder(requireContext()).setTitle(R.string.trial_app_name)
+            val about = AlertDialog.Builder(requireContext()).setTitle(R.string.trial_app_name)
                 .setMessage(getString(R.string.trial_about_text, BuildConfig.VERSION_NAME))
                 .setNeutralButton(R.string.trial_source) { _, _ ->
                     open(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(getString(R.string.trial_source_url))))
                 }
-                .setPositiveButton(android.R.string.ok, null).show()
+                .setPositiveButton(android.R.string.ok, null)
+            if (managed) {
+                about.setNegativeButton(R.string.manager_recovery) { _, _ ->
+                    dialog = app.olauncher.management.ManagerRecovery(requireContext()).prompt()
+                }
+            }
+            dialog = about.show()
         }
     }
 
@@ -762,9 +766,11 @@ class TrialHomeFragment : BaseFragment() {
             val rule = withContext(Dispatchers.IO) { schedule.current() }
             if (!isResumed) return@launch
             if (rule == app.olauncher.data.Friction.NONE) { proceed(); return@launch }
+            fun countdownText(seconds: Int) =
+                resources.getQuantityString(R.plurals.decision_seconds, seconds, seconds)
             val prompt = AlertDialog.Builder(requireContext())
                 .setTitle("What did you come for?")
-                .setMessage("Take ${rule.waitSeconds} seconds to decide.")
+                .setMessage(countdownText(rule.waitSeconds))
                 .setPositiveButton("Choose purpose") { _, _ ->
                     dialog = AlertDialog.Builder(requireContext()).setTitle("Choose purpose")
                         .setItems(arrayOf("Look something up", "Finish a task", "Something else")) { _, _ ->
@@ -778,8 +784,20 @@ class TrialHomeFragment : BaseFragment() {
             dialog = prompt
             val confirm = prompt.getButton(AlertDialog.BUTTON_POSITIVE)
             confirm.isEnabled = false
-            kotlinx.coroutines.delay(rule.waitSeconds * 1000L)
-            if (prompt.isShowing) confirm.isEnabled = true
+            val countdown = coroutineContext[kotlinx.coroutines.Job]
+            prompt.setOnDismissListener { countdown?.cancel() }
+            val deadline = SystemClock.elapsedRealtime() + rule.waitSeconds * 1000L
+            while (prompt.isShowing) {
+                val remaining = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                val seconds = ((remaining + 999L) / 1000L).toInt()
+                prompt.setMessage(countdownText(seconds))
+                if (seconds == 0) {
+                    confirm.isEnabled = true
+                    break
+                }
+                // Align to the next second even if the UI thread missed a tick.
+                kotlinx.coroutines.delay(remaining - (seconds - 1) * 1000L)
+            }
         }
     }
 

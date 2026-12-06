@@ -35,3 +35,7 @@ device.json
 knox*.jar
 *.sqlite3*
 __pycache__/
+
+# Personal Home wallpaper, bundled only in local builds
+/app/src/main/assets/home-background.webp
+/app/src/main/assets/home-background-2.webp

@@ -6,7 +6,7 @@ The employee’s enrolled device sends an authenticated app request. Its assigne
 
 For a phone handed over with fixed app-use rules, create a provisioning payload with `write_provisioning --local-admin-code-file PRIVATE_CODE_FILE --apk SIGNED_APK --apk-url HTTPS_APK_URL --output PRIVATE_PAYLOAD`. Keep a long, randomly generated code on the administrator’s Mac. The payload includes the code’s SHA-256 digest. This enrollment works offline for policy edits after setup.
 
-In **Boring Home → Blocked apps**, select an app and enter the code to apply each addition or removal. An absent app is recorded for suspension when installed. Android delivers the install event asynchronously, so an immediate launch can briefly succeed. The separate **Manager recovery** action requires the same code and the displayed time question to release management and restore blocked apps.
+In **Boring Home → Blocked apps**, select an app and enter the code to apply each addition or removal. An absent app is recorded for suspension when installed. Android delivers the install event asynchronously, so an immediate launch can briefly succeed. The **Boring Home → About Boring Home → Manager recovery** action requires the same code and the displayed time question to release management and restore blocked apps.
 
 ## Hosting
 

@@ -25,7 +25,7 @@ internal class ManagedNavigation(private val context: Context) {
     val available get() = policy.isDeviceOwnerApp(context.packageName) &&
         context.getSystemService(UserManager::class.java).isUserUnlocked &&
         prefs.contains("recovery_digest") && !prefs.contains("origin")
-    val enabled get() = available && prefs.getBoolean("disable_recents", true)
+    private val enabled get() = available && !prefs.getBoolean("releasing_navigation", false)
 
     fun refreshPackages() {
         if (!enabled) return
@@ -44,9 +44,14 @@ internal class ManagedNavigation(private val context: Context) {
     }
 
     fun enter(activity: Activity) {
-        if (!enabled || activityManager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE ||
-            context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        if (!enabled || context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
         try {
+            // Recover even if the process was interrupted between the two policy calls.
+            if (prefs.getBoolean(RESTORE_PENDING, false)) {
+                refreshPackages()
+                prefs.edit().remove(RESTORE_PENDING).apply()
+            }
+            if (activityManager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE) return
             refreshPackages()
             check(policy.isLockTaskPermitted(context.packageName))
             policy.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_HOME or
@@ -55,14 +60,35 @@ internal class ManagedNavigation(private val context: Context) {
             activity.startLockTask()
         } catch (error: RuntimeException) {
             Log.w("ManagedNavigation", "Could not start managed navigation", error)
-            prefs.edit().putBoolean("disable_recents", false).apply()
             Toast.makeText(context, R.string.recents_failed, Toast.LENGTH_LONG).show()
         }
     }
 
-    fun setEnabled(activity: Activity, enable: Boolean) {
-        check(available && prefs.edit().putBoolean("disable_recents", enable).commit())
-        if (enable) enter(activity) else clear()
+    /** Android finishes managed tasks when their package leaves the lock-task list.
+     * Keep Home and non-launchable services available, then restore the exact prior policy.
+     * Never stop lock task, suspend apps, or change any saved block rules.
+     */
+    fun closeAppTasks(targets: Set<String>): Boolean {
+        if (!enabled || activityManager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_LOCKED) return false
+        return try {
+            val original = policy.getLockTaskPackages(admin)
+            if (context.packageName !in original) return false
+            val keep = original.filter { it == context.packageName || it !in targets }.toTypedArray()
+            if (keep.size == original.size) return true
+            if (!prefs.edit().putBoolean(RESTORE_PENDING, true).commit()) return false
+            try {
+                policy.setLockTaskPackages(admin, keep)
+                check(policy.getLockTaskPackages(admin).toSet() == keep.toSet())
+            } finally {
+                policy.setLockTaskPackages(admin, original)
+                check(policy.getLockTaskPackages(admin).toSet() == original.toSet())
+                prefs.edit().remove(RESTORE_PENDING).apply()
+            }
+            true
+        } catch (error: RuntimeException) {
+            Log.w("ManagedNavigation", "Could not clear app tasks", error)
+            false
+        }
     }
 
     fun clear() {
@@ -73,6 +99,8 @@ internal class ManagedNavigation(private val context: Context) {
     }
 
     companion object {
+        private const val RESTORE_PENDING = "restore_task_packages"
+
         fun refreshAfterChange(context: Context) {
             if (Build.VERSION.SDK_INT >= 28) {
                 try { ManagedNavigation(context).refreshPackages() }

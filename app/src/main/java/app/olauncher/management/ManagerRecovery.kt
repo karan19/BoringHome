@@ -89,7 +89,7 @@ internal class ManagerRecovery(private val context: Context) {
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             val navigation = ManagedNavigation(context)
             if (navigation.available) {
-                check(enrollment.edit().putBoolean("disable_recents", false).commit())
+                check(enrollment.edit().putBoolean("releasing_navigation", true).commit())
                 navigation.clear()
             }
         }

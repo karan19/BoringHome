@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:fillViewport="true">
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:gravity="center_horizontal"
+        android:focusableInTouchMode="true" android:padding="24dp">
+        <TextView android:id="@+id/goalAppName"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center" android:textColor="#FFFFFF" android:textSize="22sp"
+            android:fontFamily="sans-serif-medium" />
+        <LinearLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="96dp" android:gravity="center" android:baselineAligned="true">
+            <EditText android:id="@+id/goalNumber"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:minWidth="64dp" android:minHeight="52dp" android:minEms="2"
+                android:gravity="center" android:inputType="number" android:singleLine="true"
+                android:selectAllOnFocus="true" android:imeOptions="actionDone"
+                android:background="@null" android:textColor="#FFFFFF" android:textColorHint="#888888"
+                android:textSize="34sp" android:fontFamily="sans-serif-medium"
+                android:importantForAutofill="no" android:contentDescription="@string/trial_goal_input" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="6dp" android:text="@string/trial_minutes_unit"
+                android:textColor="#CCCCCC" android:textSize="18sp" />
+        </LinearLayout>
+        <Button android:id="@+id/saveTimeGoal"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="48dp" android:text="@string/trial_save" android:textAllCaps="false"
+            android:backgroundTint="#EAEAEA" android:textColor="#121212" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center">
+            <Button android:id="@+id/removeTimeGoal" style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:minHeight="48dp" android:text="@string/trial_remove_goal" android:textAllCaps="false"
+                android:textColor="#BBBBBB" />
+            <Button android:id="@+id/cancelTimeGoal" style="?android:attr/borderlessButtonStyle"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:minHeight="48dp" android:text="@android:string/cancel" android:textAllCaps="false"
+                android:textColor="#BBBBBB" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

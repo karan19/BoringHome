@@ -1,0 +1,10 @@
+*
+!requirements.txt
+!manage.py
+!settings.py
+!urls.py
+!wsgi.py
+!inbox/
+!inbox/**
+**/__pycache__
+**/*.pyc

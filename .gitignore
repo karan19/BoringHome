@@ -1,6 +1,7 @@
 *.iml
 *.jks
 .gradle
+.kotlin/
 /local.properties
 /.idea/*
 /.idea/caches
@@ -16,3 +17,21 @@
 .externalNativeBuild
 .cxx
 google-services.json
+
+# Keep personal enrollment, credentials and deployment files out of public builds.
+*.apk
+*.aab
+*.p12
+*.keystore
+*.pem
+*.key
+*.manager-recovery
+*.idsig
+.env
+.env.*
+offline-enrollment.json
+device.json
+*admin code*.txt
+knox*.jar
+*.sqlite3*
+__pycache__/

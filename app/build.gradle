@@ -1,7 +1,14 @@
 apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
+def knoxSdk = providers.gradleProperty('knoxSdkJar').orNull
+if (knoxSdk && !file(knoxSdk).isFile()) {
+    throw new GradleException('knoxSdkJar must name the official Samsung Knox SDK jar.')
+}
 android {
+    sourceSets.main.java.srcDir(knoxSdk ? 'src/samsungPolicy/java' : 'src/standardPolicy/java')
+    def offlineEnrollmentAssets = providers.gradleProperty('offlineEnrollmentAssets').orNull
+    if (offlineEnrollmentAssets) sourceSets.release.assets.srcDir(file(offlineEnrollmentAssets))
     compileSdk 36
 
     compileOptions {
@@ -14,11 +21,12 @@ android {
     }
 
     defaultConfig {
-        applicationId "app.olauncher"
+        // Personal trial fork: installs beside upstream Olauncher and the earlier prototype.
+        applicationId "app.boring.olauncher"
         minSdkVersion 24
         targetSdkVersion 36
-        versionCode 117
-        versionName "v6.11.5"
+        versionCode 133
+        versionName "v6.11.7-boring-home"
 
         resourceConfigurations += ["en", "ar", "cs", "da", "de", "el", "es-rES", "es-rUS", "fa", "fi", "fr", "iw", "hi", "hr", "hu", "in", "it", "ja", "ko", "nb", "nl", "pl", "pt-rBR", "ro", "ru-rRU", "sv", "th", "tr", "uk", "vi", "zh", "zh-rTW"]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -46,9 +54,14 @@ android {
         includeInBundle = true
     }
     namespace 'app.olauncher'
+    lint {
+        // Only existing errors in unchanged upstream files; new trial code remains checked.
+        baseline = file('lint-baseline.xml')
+    }
 }
 
 dependencies {
+    if (knoxSdk) compileOnly files(knoxSdk)
     implementation fileTree(dir: "libs", include: ["*.jar"])
     implementation libs.kotlin.stdlib
     implementation libs.core.ktx

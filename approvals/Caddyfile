@@ -1,0 +1,3 @@
+{$BORING_HOST} {
+    reverse_proxy inbox:8000
+}

@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block content %}<h1>App requests</h1><p><a href="/apps/">Manage apps requiring approval</a></p>
+{% for item,state in rows %}<article><small>{{ item.rule.device.label }} · {{ item.requested }}{% if item.urgent %} · Urgent{% endif %}</small>
+<h2>{{ item.rule.label }}</h2><p>{{ item.rule.package }}</p><p>{{ item.reason }}</p>
+{% if state == "pending" %}<form method="post" action="/requests/{{ item.id }}/decision/">{% csrf_token %}
+<button name="decision" value="approved">Approve for 15 minutes</button> <button name="decision" value="denied">Deny</button></form>
+{% else %}<strong>{{ state|capfirst }}</strong>{% endif %}</article>{% empty %}<p>Your inbox is empty.</p>{% endfor %}
+<form method="post" action="/logout/">{% csrf_token %}<button>Sign out</button></form>{% endblock %}

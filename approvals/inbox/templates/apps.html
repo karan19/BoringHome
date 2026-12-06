@@ -1,0 +1,3 @@
+{% extends "base.html" %}{% block content %}<p><a href="/">Manager inbox</a></p><h1>Apps requiring approval</h1>
+<form method="post">{% csrf_token %}{{ form.as_p }}<button>Save app</button></form>
+{% for item in items %}<article><small>{{ item.device.label }}</small><h2>{{ item.label }}</h2><p>{{ item.package }}</p><p>{{ item.status_label }}{% if item.reported_at %} · {{ item.reported_at }}{% endif %}</p></article>{% endfor %}{% endblock %}

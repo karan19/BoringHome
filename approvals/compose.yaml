@@ -1,0 +1,34 @@
+services:
+  migrate:
+    build: .
+    env_file: .env
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    volumes: [database:/data]
+  inbox:
+    build: .
+    env_file: .env
+    environment:
+      BORING_TRUST_TLS_PROXY: "1"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    volumes: [database:/data]
+    restart: unless-stopped
+  notifications:
+    build: .
+    env_file: .env
+    command: ["sh", "-c", "while true; do python manage.py notify_managers; sleep 60; done"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    volumes: [database:/data]
+    restart: unless-stopped
+  https:
+    image: caddy:2-alpine
+    environment:
+      BORING_HOST: ${BORING_HOST:?Set the public DNS name}
+    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, certificates:/data]
+    ports: ["80:80", "443:443"]
+    depends_on: [inbox]
+    restart: unless-stopped
+volumes:
+  database:
+  certificates:

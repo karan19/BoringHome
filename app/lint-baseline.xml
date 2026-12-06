@@ -1,0 +1,63 @@
+<?xml version='1.0' encoding='utf-8'?>
+<issues format="6" by="lint 8.9.1" type="baseline" client="gradle" dependencies="false" name="AGP (8.9.1)" variant="all" version="8.9.1">
+  <issue id="NewApi" message="Call requires API level 25 (current min is 24): `android.content.pm.LauncherApps.ShortcutQuery()`" errorLine1="            val query = LauncherApps.ShortcutQuery().apply {" errorLine2="                                     ~~~~~~~~~~~~~">
+    <location file="src/main/java/app/olauncher/ui/HomeFragment.kt" line="398" column="38" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 25 (current min is 24): `android.content.pm.LauncherApps.ShortcutQuery#setPackage`" errorLine1="                setPackage(packageName)" errorLine2="                ~~~~~~~~~~">
+    <location file="src/main/java/app/olauncher/ui/HomeFragment.kt" line="399" column="17" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 25 (current min is 24): `android.content.pm.LauncherApps.ShortcutQuery#setQueryFlags`" errorLine1="                setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)" errorLine2="                ~~~~~~~~~~~~~">
+    <location file="src/main/java/app/olauncher/ui/HomeFragment.kt" line="400" column="17" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 25 (current min is 24): `android.content.pm.LauncherApps#getShortcuts`" errorLine1="                val shortcuts = launcherApps.getShortcuts(query, userHandle)" errorLine2="                                             ~~~~~~~~~~~~">
+    <location file="src/main/java/app/olauncher/ui/HomeFragment.kt" line="404" column="46" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 25 (current min is 24): `android.content.pm.ShortcutInfo#getId`" errorLine1="                if (shortcuts?.any { it.id == shortcutId } == true) {" errorLine2="                                        ~~">
+    <location file="src/main/java/app/olauncher/ui/HomeFragment.kt" line="406" column="41" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 25 (current min is 24): `android.content.pm.LauncherApps.ShortcutQuery()`" errorLine1="        val query = LauncherApps.ShortcutQuery().apply {" errorLine2="                                 ~~~~~~~~~~~~~">
+    <location file="src/main/java/app/olauncher/MainViewModel.kt" line="110" column="34" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 25 (current min is 24): `android.content.pm.LauncherApps.ShortcutQuery#setPackage`" errorLine1="            setPackage(appModel.appPackage)" errorLine2="            ~~~~~~~~~~">
+    <location file="src/main/java/app/olauncher/MainViewModel.kt" line="111" column="13" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 25 (current min is 24): `android.content.pm.LauncherApps.ShortcutQuery#setQueryFlags`" errorLine1="            setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)" errorLine2="            ~~~~~~~~~~~~~">
+    <location file="src/main/java/app/olauncher/MainViewModel.kt" line="112" column="13" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 25 (current min is 24): `android.content.pm.LauncherApps#getShortcuts`" errorLine1="            val shortcut = launcher.getShortcuts(query, appModel.user)" errorLine2="                                    ~~~~~~~~~~~~">
+    <location file="src/main/java/app/olauncher/MainViewModel.kt" line="115" column="37" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 25 (current min is 24): `android.content.pm.ShortcutInfo#getId`" errorLine1="                ?.find { it.id == appModel.shortcutId }" errorLine2="                            ~~">
+    <location file="src/main/java/app/olauncher/MainViewModel.kt" line="116" column="29" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 25 (current min is 24): `android.content.pm.LauncherApps#startShortcut`" errorLine1="            launcher.startShortcut(shortcut, null, null)" errorLine2="                     ~~~~~~~~~~~~~">
+    <location file="src/main/java/app/olauncher/MainViewModel.kt" line="121" column="22" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 26 (current min is 24): `android.content.pm.LauncherApps#getPinItemRequest`" errorLine1="        val pinItemRequest = launcherApps.getPinItemRequest(intent)" errorLine2="                                          ~~~~~~~~~~~~~~~~~">
+    <location file="src/main/java/app/olauncher/helper/PinItemActivity.kt" line="16" column="43" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 26 (current min is 24): `android.content.pm.LauncherApps.PinItemRequest#getRequestType`" errorLine1="        when (pinItemRequest.requestType) {" errorLine2="                             ~~~~~~~~~~~">
+    <location file="src/main/java/app/olauncher/helper/PinItemActivity.kt" line="27" column="30" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 26 (current min is 24): `android.content.pm.LauncherApps.PinItemRequest#getShortcutInfo`" errorLine1="        val shortcutInfo = pinItemRequest.shortcutInfo" errorLine2="                                          ~~~~~~~~~~~~">
+    <location file="src/main/java/app/olauncher/helper/PinItemActivity.kt" line="39" column="43" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 26 (current min is 24): `android.content.pm.LauncherApps.PinItemRequest#accept`" errorLine1="            val success = runCatching { pinItemRequest.accept() }.getOrDefault(false)" errorLine2="                                                       ~~~~~~">
+    <location file="src/main/java/app/olauncher/helper/PinItemActivity.kt" line="41" column="56" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 31 (current min is 24): `start`" errorLine1="        start()" errorLine2="        ~~~~~">
+    <location file="src/main/java/app/olauncher/helper/WindowBlur.kt" line="38" column="9" />
+  </issue>
+  <issue id="NewApi" message="Call requires API level 31 (current min is 24): `animateTo`" errorLine1="        if (blurAvailable) animateTo(0f)" errorLine2="                           ~~~~~~~~~">
+    <location file="src/main/java/app/olauncher/helper/WindowBlur.kt" line="47" column="28" />
+  </issue>
+  <issue id="MissingTranslation" message="&quot;wallpaper&quot; is not translated in &quot;de&quot; (German), &quot;hi&quot; (Hindi), &quot;fi&quot; (Finnish), &quot;hr&quot; (Croatian), &quot;fr&quot; (French), &quot;hu&quot; (Hungarian), &quot;uk&quot; (Ukrainian), &quot;sv&quot; (Swedish), &quot;ko&quot; (Korean), &quot;in&quot; (Indonesian), &quot;el&quot; (Greek), &quot;it&quot; (Italian), &quot;iw&quot; (Hebrew), &quot;zh&quot; (Chinese), &quot;cs&quot; (Czech), &quot;ar&quot; (Arabic), &quot;vi&quot; (Vietnamese), &quot;nb&quot; (Norwegian Bokmål), &quot;th&quot; (Thai), &quot;ja&quot; (Japanese), &quot;pl&quot; (Polish), &quot;da&quot; (Danish), &quot;ro&quot; (Romanian), &quot;nl&quot; (Dutch), &quot;tr&quot; (Turkish)" errorLine1="    &lt;string name=&quot;wallpaper&quot;&gt;Wallpaper&lt;/string&gt;" errorLine2="            ~~~~~~~~~~~~~~~~">
+    <location file="src/main/res/values/strings.xml" line="40" column="13" />
+  </issue>
+  <issue id="MissingTranslation" message="&quot;keep_current&quot; is not translated in &quot;de&quot; (German), &quot;hi&quot; (Hindi), &quot;fi&quot; (Finnish), &quot;hr&quot; (Croatian), &quot;fr&quot; (French), &quot;hu&quot; (Hungarian), &quot;uk&quot; (Ukrainian), &quot;sv&quot; (Swedish), &quot;ko&quot; (Korean), &quot;in&quot; (Indonesian), &quot;el&quot; (Greek), &quot;it&quot; (Italian), &quot;iw&quot; (Hebrew), &quot;zh&quot; (Chinese), &quot;cs&quot; (Czech), &quot;ar&quot; (Arabic), &quot;vi&quot; (Vietnamese), &quot;nb&quot; (Norwegian Bokmål), &quot;th&quot; (Thai), &quot;ja&quot; (Japanese), &quot;pl&quot; (Polish), &quot;da&quot; (Danish), &quot;ro&quot; (Romanian), &quot;nl&quot; (Dutch), &quot;tr&quot; (Turkish)" errorLine1="    &lt;string name=&quot;keep_current&quot;&gt;Keep current&lt;/string&gt;" errorLine2="            ~~~~~~~~~~~~~~~~~~~">
+    <location file="src/main/res/values/strings.xml" line="41" column="13" />
+  </issue>
+  <issue id="MissingTranslation" message="&quot;theme_wallpaper_message&quot; is not translated in &quot;de&quot; (German), &quot;hi&quot; (Hindi), &quot;fi&quot; (Finnish), &quot;hr&quot; (Croatian), &quot;fr&quot; (French), &quot;hu&quot; (Hungarian), &quot;uk&quot; (Ukrainian), &quot;sv&quot; (Swedish), &quot;ko&quot; (Korean), &quot;in&quot; (Indonesian), &quot;el&quot; (Greek), &quot;it&quot; (Italian), &quot;iw&quot; (Hebrew), &quot;zh&quot; (Chinese), &quot;cs&quot; (Czech), &quot;ar&quot; (Arabic), &quot;vi&quot; (Vietnamese), &quot;nb&quot; (Norwegian Bokmål), &quot;th&quot; (Thai), &quot;ja&quot; (Japanese), &quot;pl&quot; (Polish), &quot;da&quot; (Danish), &quot;ro&quot; (Romanian), &quot;nl&quot; (Dutch), &quot;tr&quot; (Turkish)" errorLine1="    &lt;string name=&quot;theme_wallpaper_message&quot;&gt;Keep your current wallpaper, or switch to a plain one that matches the new theme?&lt;/string&gt;" errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+    <location file="src/main/res/values/strings.xml" line="42" column="13" />
+  </issue>
+</issues>

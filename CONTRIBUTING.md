@@ -1,7 +1,6 @@
-# Contributing to Olauncher
+# Contributing to Boring Home
 
-Olauncher aims to stay minimal — a distraction-free, ad-free launcher. Not every feature
-request fits that goal; some niche features are kept hidden rather than exposed by default.
+Open Boring Home issues and pull requests in [karan19/BoringHome](https://github.com/karan19/BoringHome). For changes specific to the original Olauncher, see the [upstream contribution guide](https://github.com/tanujnotes/Olauncher/blob/master/CONTRIBUTING.md).
 
 ## Before opening a PR
 

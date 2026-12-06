@@ -1,43 +1,34 @@
-![Olauncher](https://repository-images.githubusercontent.com/278638069/db0acb80-661b-11eb-803e-926cae5dccb4)
+# Boring Home
 
+A minimalist Android launcher by [Karan Kanchetty](https://github.com/karan19). Boring Home is a fork of [Olauncher](https://github.com/tanujnotes/Olauncher), created by [Tanuj](https://github.com/tanujnotes) and the [Olauncher contributors](https://github.com/tanujnotes/Olauncher/graphs/contributors).
 
-# Olauncher | Minimal AF Launcher
-AF stands for Ad-Free! :D
+## Using the launcher
 
-[<img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png"
-    alt="Get it on Play Store"
-    height="80" align="middle">](https://play.google.com/store/apps/details?id=app.olauncher)
-[<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png"
-    alt="Get it on F-Droid"
-    height="80" align="middle">](https://f-droid.org/packages/app.olauncher)
-[<img src="https://gitlab.com/IzzyOnDroid/repo/-/raw/master/assets/IzzyOnDroidButtonGreyBorder_nofont.png"
-    alt="Get it on IzzyOnDroid"
-    height="54" hspace="13" align="middle">](https://apt.izzysoft.de/packages/app.olauncher)
+- **Essentials** has eight shortcuts. Tap a plus to choose an app. Hold an app until its row turns white, then drag up or down to rearrange it. Hold and release without moving to replace or clear it.
+- **Other apps** expands at the bottom of Home. Boring Home settings stay pinned above four more reorderable shortcuts.
+- **Widgets** are one left swipe away. See NexusNote Counters if available, daily unlocks, screen time and time remaining toward each app goal. Swipe right to return.
+- **Focus** is an optional lock-screen wallpaper. Each locked, screen-off minute adds a square toward 120 minutes. Waking the display preserves progress. Unlocking starts a fresh session.
 
-#### Install using [Play Store,](https://play.google.com/store/apps/details?id=app.olauncher) [F-Droid,](https://f-droid.org/packages/app.olauncher) [IzzyOnDroid](https://apt.izzysoft.de/packages/app.olauncher) or the [latest APK.](https://github.com/tanujnotes/Olauncher/releases/)
+Usage Access enables usage and lock-event tracking. You can pause away tracking in Boring Home. Android handles the lock screen and PIN.
 
-To maintain the simplicity of the launcher, a few niche features are available but hidden.
+## Build and test
 
-Please check out the **[About](https://tanujnotes.substack.com/p/olauncher-minimal-af-launcher?utm_source=github)** page in the Olauncher settings for a complete list of features and **FAQs**.
+Use JDK 17 and Android SDK 36. Set `ANDROID_HOME` or configure the Android SDK in Android Studio. The minimum supported Android API level is 24.
 
-##
+```sh
+./gradlew assembleDebug testDebugUnitTest
+```
 
-License: [GNU GPLv3](https://www.gnu.org/licenses/gpl-3.0.en.html)
+The debug APK is in `app/build/outputs/apk/debug/`. A regular install lets you try the launcher without device management. The debug and release packages are separate from the original Olauncher.
 
-Developer: [@tanujnotes](https://x.com/tanujnotes)
+## Optional device management
 
-##
+Device-owner enrollment can protect the launcher from removal and suspend selected apps. Local administrators can edit the blocked list or restore Recents using their admin code. Android reports installs asynchronously, so a newly installed app can briefly open before suspension. Standard app suspension does not prevent downloads.
 
-### Other apps from team Olauncher:
+Test enrollment and recovery on a disposable emulator first. Keep the recovery code, signing keys and provisioning files private. The public build includes no personal enrollment data. The optional manager service and Samsung-specific integration are documented in the [management guide](approvals/README.md).
 
-- [Pro Launcher](https://play.google.com/store/apps/details?id=app.prolauncher) - Pro version of Olauncher with extra features like widgets, weather, folders, etc.
+## Origin and license
 
-- [Note to Self](https://play.google.com/store/apps/details?id=com.makenotetoself) - Free and [open source](https://github.com/jeerovan/ntsapp) notes app with chat like interface and end-to-end encryption.
+Karan Kanchetty modified [Olauncher at 480d897](https://github.com/tanujnotes/Olauncher/commit/480d8973193f3e6d46144fcd57a809b69775aa83) on December 5, 2026. The changes include a new Home layout, drag-to-reorder, widget hosting, usage goals, the Focus wallpaper, schedules, managed navigation and app controls. The original Git history and copyright notices are preserved.
 
-- [Pentastic](https://play.google.com/store/apps/details?id=app.pentastic) - Free and [open source](https://github.com/tanujnotes/Pentastic). A minimal tasks, notes and reminders app.
-
-- [Supernova](https://github.com/tanujnotes/Supernova) - Free and [open source](https://github.com/tanujnotes/Supernova) alternative of Nova Launcher.
-
-##
-
-Thank you!
+Boring Home is distributed under the [GNU General Public License version 3](LICENSE). Thank you to Tanuj and everyone who built Olauncher.

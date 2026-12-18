@@ -5,6 +5,7 @@ import java.net.URLDecoder
 
 internal object PlayStorePackage {
     val suggestions = mapOf(
+        "com.google.android.apps.youtube.music" to "YouTube Music",
         "com.instagram.android" to "Instagram",
         "com.instagram.lite" to "Instagram Lite",
         "com.facebook.katana" to "Facebook",

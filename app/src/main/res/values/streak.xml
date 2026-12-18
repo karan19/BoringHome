@@ -1,0 +1,9 @@
+<resources>
+    <plurals name="streak_remaining">
+        <item quantity="one">%1$d square left</item>
+        <item quantity="other">%1$d squares left</item>
+    </plurals>
+    <string name="streak_question">Do you want to break your streak?</string>
+    <string name="streak_keep">Keep streak</string>
+    <string name="streak_side_button">Press the side button to keep your streak.</string>
+</resources>

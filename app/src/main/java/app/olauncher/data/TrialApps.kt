@@ -2,6 +2,7 @@ package app.olauncher.data
 
 /** Personal home-screen defaults. These do not grant, deny, or monitor app access. */
 object TrialApps {
+    const val ESSENTIAL_SLOTS = 9
     const val NEXUS_NOTE = "com.nexusnote.mobile"
     const val WHATSAPP = "com.whatsapp"
     val essentials = setOf(NEXUS_NOTE, WHATSAPP)

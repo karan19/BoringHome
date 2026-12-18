@@ -16,9 +16,23 @@ data class FocusSession(
     val bootCount: Int = -1,
     val trackingAvailable: Boolean = false,
     val verificationLost: Boolean = false,
+    val interruptedMillis: Long = 0,
+    val unlockWall: Long = 0,
+    val gridSeed: Long = 0,
 ) {
     val running get() = cursorWall > 0
-    val filledSquares get() = (earnedMillis / 60_000L).coerceIn(0, GRID_MINUTES.toLong()).toInt()
+    internal val grid get() = FocusGrid(earnedMillis, gridSeed)
+    val filledSquares get() = grid.filledSquares
+    // On a shorter goal, credit a still-active break only if the old goal had not been met.
+    fun newlyQualifiedAt(previousMinutes: Int): Long? = cursorWall.takeIf {
+        running && locked == true && trackingAvailable &&
+            earnedMillis in GRID_MINUTES * 60_000L until previousMinutes * 60_000L
+    }
+
+    fun warningAt(now: Long): Long? = interruptedMillis.takeIf {
+        (it >= BLOCK_MILLIS || shouldWarn(it)) &&
+            now - unlockWall in 0L..5_000L && locked == false && interactive == true
+    }
 
     fun canReplay(nowWall: Long, nowElapsed: Long, currentBoot: Int): Boolean =
         running && trackingAvailable && currentBoot == bootCount &&
@@ -41,9 +55,11 @@ data class FocusSession(
         available: Boolean,
         interactiveNow: Boolean,
         lockedNow: Boolean,
+        onCompleted: (Long) -> Unit = {},
     ): FocusSession {
         if (!running) return this
-        fun rebase() = copy(earnedMillis = 0, cursorWall = nowWall, interactive = interactiveNow, locked = lockedNow,
+        fun rebase() = copy(earnedMillis = 0, interruptedMillis = 0, unlockWall = 0,
+            cursorWall = nowWall, interactive = interactiveNow, locked = lockedNow,
             checkedWall = nowWall, checkedElapsed = nowElapsed, bootCount = currentBoot,
             trackingAvailable = available, verificationLost = true)
         if (!available || !canReplay(nowWall, nowElapsed, currentBoot)) return rebase()
@@ -58,23 +74,52 @@ data class FocusSession(
         var screen = if (longGap) null else interactive
         var keyguard = if (longGap) null else locked
         var earned = if (longGap) 0L else earnedMillis
+        var interrupted = if (longGap) 0L else interruptedMillis
+        var unlockedAt = unlockWall
+        var seed = gridSeed
+        fun unlock(at: Long) {
+            if (keyguard == true) {
+                interrupted = earned
+                unlockedAt = at
+            }
+            keyguard = false
+            earned = 0
+        }
         for (event in events) {
             if (event.wallMillis < cursor) continue
-            if (screen == false && keyguard == true)
-                earned += event.wallMillis - cursor
+            if (screen == false && keyguard == true) {
+                // Credit the day the grid filled, even if the next wake is after midnight.
+                var remaining = BLOCK_MILLIS - earned % BLOCK_MILLIS
+                val interval = event.wallMillis - cursor
+                while (remaining <= interval) {
+                    onCompleted(cursor + remaining)
+                    remaining += BLOCK_MILLIS
+                }
+                earned += interval
+            }
             when (event.kind) {
                 InactivityKind.SCREEN_ON -> screen = true
                 InactivityKind.SCREEN_OFF -> screen = false
-                InactivityKind.LOCKED -> keyguard = true
-                InactivityKind.UNLOCKED -> { keyguard = false; earned = 0 }
-                InactivityKind.SHUTDOWN, InactivityKind.STARTUP -> { screen = null; keyguard = null; earned = 0 }
+                InactivityKind.LOCKED -> {
+                    if (keyguard != true && earned == 0L) seed = event.wallMillis
+                    keyguard = true
+                    interrupted = 0
+                }
+                InactivityKind.UNLOCKED -> unlock(event.wallMillis)
+                InactivityKind.SHUTDOWN, InactivityKind.STARTUP -> {
+                    screen = null; keyguard = null; earned = 0; interrupted = 0
+                }
             }
             cursor = event.wallMillis
         }
         // No tail extrapolation. If live state contradicts history, discard that open gap.
         val mismatch = (screen != null && screen != interactiveNow) ||
             (keyguard != null && keyguard != lockedNow)
-        return copy(earnedMillis = if (lockedNow) earned else 0,
+        // A fast fingerprint unlock can beat the KEYGUARD_HIDDEN event.
+        if (!lockedNow && keyguard == true) unlock(nowWall)
+        if (lockedNow && keyguard != true && earned == 0L) seed = nowWall
+        return copy(earnedMillis = if (lockedNow) earned else 0, gridSeed = seed,
+            interruptedMillis = if (lockedNow) 0 else interrupted, unlockWall = unlockedAt,
             cursorWall = if (mismatch) nowWall else cursor,
             interactive = if (mismatch) interactiveNow else screen,
             locked = if (mismatch) lockedNow else keyguard,
@@ -83,8 +128,50 @@ data class FocusSession(
     }
 
     companion object {
-        const val GRID_MINUTES = 120
+        // Preserve already credited passes and carry only their remainder into the new pass.
+        fun migrateProgress(millis: Long, previousMinutes: Int): Long {
+            if (previousMinutes !in 1 until GRID_MINUTES) return millis
+            val previous = previousMinutes * 60_000L
+            return millis / previous * BLOCK_MILLIS + millis % previous
+        }
+
+        const val GRID_MINUTES = 50
+        const val BLOCK_MILLIS = GRID_MINUTES * 60_000L
+        // Short reopens reset the break silently. A kept streak retains its full progress.
+        const val GRACE_MINUTES = 3
+        fun shouldWarn(earnedMillis: Long) =
+            earnedMillis % BLOCK_MILLIS >= GRACE_MINUTES * 60_000L
+
         const val MAX_HISTORY_GAP = 24 * 60 * 60_000L
         const val CLOCK_TOLERANCE = 2_000L
+    }
+}
+
+/** Each pass paints over the previous grid, leaving a full grid at exact boundaries. */
+internal class FocusGrid(earnedMillis: Long, seed: Long = 0) {
+    private val minutes = earnedMillis.coerceAtLeast(0L) / 60_000L
+    val filledSquares = minutes.coerceAtMost(FocusSession.GRID_MINUTES.toLong()).toInt()
+    val currentMinute = if (minutes == 0L) 0 else ((minutes - 1) % FocusSession.GRID_MINUTES).toInt() + 1
+    val remainingSquares get() = FocusSession.GRID_MINUTES - currentMinute
+    private val previousPasses = (minutes - currentMinute) / FocusSession.GRID_MINUTES
+
+    // Shuffle minute labels in place. Reserve the bottom-right goal marker for the final minute.
+    private val minuteByCell = IntArray(FocusSession.GRID_MINUTES) { it + 1 }.apply {
+        val random = java.util.Random(seed + previousPasses)
+        for (index in lastIndex - 1 downTo 1) {
+            val other = random.nextInt(index + 1)
+            val saved = this[index]
+            this[index] = this[other]
+            this[other] = saved
+        }
+    }
+
+    fun labelAt(index: Int): Int? = minuteByCell[index].takeIf {
+        it == currentMinute || it == FocusSession.GRID_MINUTES
+    }
+
+    fun shadeAt(index: Int): Int {
+        val passes = previousPasses + if (minuteByCell[index] <= currentMinute) 1 else 0
+        return passes.coerceAtMost(4L).toInt()
     }
 }

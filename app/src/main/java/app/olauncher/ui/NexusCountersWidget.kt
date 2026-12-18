@@ -37,6 +37,26 @@ class NexusCountersWidget(private val fragment: Fragment, private val changed: (
         info?.provider?.packageName == TrialApps.NEXUS_NOTE &&
             info.provider.className.endsWith(".counterswidget.CountersWidget")
 
+    private fun isTodos(info: AppWidgetProviderInfo?) =
+        info?.provider?.packageName == TrialApps.NEXUS_NOTE &&
+            info.provider.className.endsWith(".counterswidget.TodosWidget")
+
+    fun todosProvider() = manager.getInstalledProvidersForProfile(Process.myUserHandle()).firstOrNull(::isTodos)
+    val todosId get() = additionalIds.firstOrNull { isTodos(manager.getAppWidgetInfo(it)) }
+
+    // Use an existing host grant only. Otherwise the page offers Android's normal consent flow.
+    fun connectTodosIfAllowed() {
+        if (prefs.getBoolean("todos_removed", false) || pendingId != AppWidgetManager.INVALID_APPWIDGET_ID || todosId != null) return
+        val provider = todosProvider() ?: return
+        if (provider.configure != null) return
+        val id = runCatching { host.allocateAppWidgetId() }.getOrNull() ?: return
+        val saved = runCatching {
+            manager.bindAppWidgetIdIfAllowed(id, provider.profile, provider.provider, null) &&
+                prefs.edit().putStringSet("widget_instances", (additionalIds + id).map { it.toString() }.toSet()).commit()
+        }.getOrDefault(false)
+        if (!saved) runCatching { host.deleteAppWidgetId(id) }
+    }
+
     private fun provider(): AppWidgetProviderInfo? =
         manager.getInstalledProvidersForProfile(Process.myUserHandle()).firstOrNull { isCounters(it) }
 
@@ -117,6 +137,7 @@ class NexusCountersWidget(private val fragment: Fragment, private val changed: (
             return
         }
         val edit = prefs.edit().remove("counters_widget_pending").remove("pending_provider")
+        if (isTodos(info)) edit.remove("todos_removed")
         if (isCounters(info) && !hasWidget) edit.putInt("counters_widget", id)
         else edit.putStringSet("widget_instances", (additionalIds + id).map { it.toString() }.toSet())
         if (!edit.commit()) {
@@ -136,6 +157,7 @@ class NexusCountersWidget(private val fragment: Fragment, private val changed: (
     fun remove(id: Int = currentId) {
         // Removing a host instance never resets or deletes any NexusNote counters.
         val edit = prefs.edit()
+        if (id == todosId) edit.putBoolean("todos_removed", true)
         if (id == currentId) edit.remove("counters_widget")
         else edit.putStringSet("widget_instances", additionalIds.filter { it != id }.map { it.toString() }.toSet())
         if (!edit.commit()) {

@@ -5,6 +5,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ActiveScreenTimeTest {
+    private fun activeScreenMillis(events: List<InactivityEvent>, start: Long, end: Long): Long {
+        val stream = UsageTimeline(listOf(0L, start).distinct())
+        events.forEach {
+            stream.event(it.wallMillis, when (it.kind) {
+                SCREEN_ON -> Signal.ON
+                SCREEN_OFF -> Signal.OFF
+                LOCKED -> Signal.LOCK
+                UNLOCKED -> Signal.UNLOCK
+                STARTUP, SHUTDOWN -> Signal.RESET
+            })
+        }
+        return stream.finish(end).lastOrNull()?.screenMillis ?: 0L
+    }
+
     @Test fun midnightAndRepeatedSignalsDoNotDoubleCount() {
         val events = listOf(InactivityEvent(10, SCREEN_ON), InactivityEvent(15, UNLOCKED),
             InactivityEvent(22, UNLOCKED), InactivityEvent(26, SCREEN_OFF),

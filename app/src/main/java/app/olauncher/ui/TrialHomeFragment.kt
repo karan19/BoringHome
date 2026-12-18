@@ -1,10 +1,22 @@
 package app.olauncher.ui
 
 import android.content.Intent
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.net.wifi.WifiManager
+import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.media.AudioManager
+import androidx.core.content.ContextCompat
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Typeface
 import android.os.Bundle
@@ -17,6 +29,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.ImageView
+import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -24,16 +38,30 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.ViewCompat
+import androidx.core.view.doOnNextLayout
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.doAfterTextChanged
 import app.olauncher.BuildConfig
 import app.olauncher.management.ManagedNavigation
+import app.olauncher.management.RealityMonitor
+import app.olauncher.management.AdaptivePause
+import app.olauncher.management.ManagerRecovery
+import app.olauncher.management.SharedViewLimit
+import app.olauncher.management.MusicCounterService
+import app.olauncher.data.MusicQuota
+import app.olauncher.data.SharedQuota
 import app.olauncher.R
 import app.olauncher.data.PlayStorePackage
+import app.olauncher.data.HomeFolder
 import app.olauncher.data.TrialApps
+import app.olauncher.data.FocusSession
 import app.olauncher.data.FocusStore
 import app.olauncher.data.TrackingStatus
-import app.olauncher.data.DailyUsage
+import app.olauncher.data.UsageHistory
+import app.olauncher.data.ReviewStore
+import app.olauncher.data.NanoCoach
+import app.olauncher.data.UsageDigest
+import app.olauncher.data.ScreenTimeGoal
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -42,7 +70,7 @@ import java.text.Collator
 
 /** Trial UI inside Olauncher. Usage Access reads screen/lock events for phone-away tracking. */
 class TrialHomeFragment : BaseFragment() {
-    private enum class Page { HOME, TOOLS, ALL_APPS, CONTROLS, INSTALL_RULES, PICK_INSTALL_APP, WIDGETS }
+    private enum class Page { HOME, TOOLS, ALL_APPS, CONTROLS, INSTALL_RULES, PICK_INSTALL_APP, WIDGETS, NEXUS }
     private var secondaryExpanded = false
     private var page = Page.HOME
     private lateinit var root: SwipePageLayout
@@ -51,6 +79,8 @@ class TrialHomeFragment : BaseFragment() {
     private lateinit var counters: NexusCountersWidget
     private val settings by lazy { requireContext().getSharedPreferences("boring_trial", 0) }
     private val schedule by lazy { ScheduledAccess(requireContext(), settings) }
+    private var historyPeriod = 0
+    private var usageRefresh: kotlinx.coroutines.Job? = null
     private var pendingLaunch: kotlinx.coroutines.Job? = null
     private val launcher by lazy { requireContext().getSystemService(LauncherApps::class.java) }
     private val focus by lazy { FocusStore(requireContext().applicationContext) }
@@ -65,20 +95,28 @@ class TrialHomeFragment : BaseFragment() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         app.olauncher.management.BoringDeviceAdmin.ensureManagedHome(requireContext())
-        counters = NexusCountersWidget(this) { if (view != null) navigate(Page.WIDGETS) }
+        counters = NexusCountersWidget(this) { if (view != null) navigate(Page.NEXUS) }
     }
 
     override fun onStart() {
         super.onStart()
         counters.start()
+        counters.connectTodosIfAllowed()
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, state: Bundle?): View {
         root = SwipePageLayout(requireContext()).apply {
-            canSwipe = { right -> page == Page.HOME || (page == Page.WIDGETS && right) }
+            canSwipe = { right ->
+                when (page) {
+                    Page.HOME -> !right || counters.hasWidget ||
+                        apps.any { it.applicationInfo.packageName == TrialApps.NEXUS_NOTE }
+                    Page.NEXUS -> !right
+                    Page.WIDGETS -> right
+                    else -> false
+                }
+            }
             changePage = { right ->
-                if (!right) navigate(Page.WIDGETS)
-                else if (page == Page.WIDGETS) navigate(Page.HOME)
+                navigate(if (page != Page.HOME) Page.HOME else if (right) Page.NEXUS else Page.WIDGETS)
             }
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
@@ -91,8 +129,25 @@ class TrialHomeFragment : BaseFragment() {
         return root
     }
 
+    private var dailyJob: kotlinx.coroutines.Job? = null
+
+    override fun onPause() {
+        dailyJob?.cancel()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        UsageHistory.schedule(requireContext().applicationContext)
+        val reviews = ReviewStore(requireContext().applicationContext)
+        dailyJob = viewLifecycleOwner.lifecycleScope.launch {
+            kotlinx.coroutines.delay(1200)
+            while (isResumed) {
+                reviews.refresh()
+                kotlinx.coroutines.delay(30_000)
+            }
+        }
+        app.olauncher.management.SharedViewLimit(requireContext()).reconcile()
         focus.deferUntilEventsSettle()
         reloadApps()
         render()
@@ -101,6 +156,7 @@ class TrialHomeFragment : BaseFragment() {
     }
 
     override fun onStop() {
+        usageRefresh?.cancel()
         pendingLaunch?.cancel()
         root.removeCallbacks(reconcileAfterResume)
         counters.stop()
@@ -153,13 +209,14 @@ class TrialHomeFragment : BaseFragment() {
     }
 
     private fun render(): ScrollView {
+        usageRefresh?.cancel()
         focusAction { focus.current() }
-        root.showHomePhoto(page == Page.HOME)
         root.removeAllViews()
         counters.clearViews()
-        val essentialsPage = page == Page.HOME || page == Page.WIDGETS
+        val essentialsPage = page == Page.HOME || page == Page.WIDGETS || page == Page.NEXUS
         val edge = resources.getDimensionPixelSize(R.dimen.essentials_edge_inset)
         val header = when (page) {
+            Page.NEXUS -> R.string.trial_nexus_source
             Page.HOME, Page.WIDGETS -> R.string.trial_essentials
             Page.TOOLS -> R.string.trial_tools
             Page.ALL_APPS -> R.string.trial_all_apps
@@ -190,6 +247,7 @@ class TrialHomeFragment : BaseFragment() {
         scroll.addView(list)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         when (page) {
+            Page.NEXUS -> nexusWidgets()
             Page.WIDGETS -> widgets()
             Page.HOME -> home(scroll)
             Page.TOOLS -> tools()
@@ -202,6 +260,14 @@ class TrialHomeFragment : BaseFragment() {
     }
 
     private fun home(scroll: ScrollView) {
+        if (!settings.getBoolean("nine_slot_grid",false)) {
+            val order = List(9) { "slot_essential_$it" } + List(8) { "slot_secondary_$it" }
+            val pkg = settings.getString("slot_essential_9",null)
+            val destination = overflowSlot(order.map { settings.getString(it,null) },pkg)
+            val edit = settings.edit()
+            if (destination != null) edit.putString(order[destination],pkg).remove("slot_essential_9")
+            edit.putBoolean("nine_slot_grid",true).apply()
+        }
         val firstPage = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
         list.addView(firstPage)
         scroll.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
@@ -209,7 +275,7 @@ class TrialHomeFragment : BaseFragment() {
             if (firstPage.minimumHeight != viewport) firstPage.minimumHeight = viewport
         }
         firstPage.addView(android.widget.Space(requireContext()), LinearLayout.LayoutParams(1, 0, 1f))
-        slots(firstPage, scroll, "essential", 8)
+        slots(firstPage, scroll, "essential", TrialApps.ESSENTIAL_SLOTS)
         firstPage.addView(android.widget.Space(requireContext()), LinearLayout.LayoutParams(1, 0, 1f))
 
         val secondary = LinearLayout(requireContext()).apply {
@@ -223,81 +289,261 @@ class TrialHomeFragment : BaseFragment() {
             secondaryExpanded = !secondaryExpanded
             ViewCompat.setStateDescription(toggle, stateLabel())
             secondary.visibility = if (secondaryExpanded) View.VISIBLE else View.GONE
-            if (secondaryExpanded) scroll.post { scroll.smoothScrollBy(0, dp(64)) }
+            if (secondaryExpanded) list.doOnNextLayout {
+                if (secondaryExpanded) scroll.smoothScrollTo(0, list.height)
+            }
         }
         centerHomeRow(toggle)
         ViewCompat.setStateDescription(toggle, stateLabel())
-        centerHomeRow(action(secondary, getString(R.string.trial_app_name), 20) { navigate(Page.CONTROLS) })
-        slots(secondary, scroll, "secondary", 4)
+        slots(secondary, scroll, "secondary", 8)
     }
 
     private fun centerHomeRow(row: TextView) {
         row.gravity = Gravity.CENTER
         row.minHeight = dp(48)
         row.setPadding(dp(12), dp(6), dp(12), dp(6))
-        row.setShadowLayer(dp(3).toFloat(), 0f, 1f, Color.BLACK)
+    }
+
+    private fun refreshGrid(scroll: ScrollView = list.parent as ScrollView) {
+        val offset = scroll.scrollY
+        val updated = render()
+        updated.doOnNextLayout { updated.scrollTo(0, offset) }
     }
 
     private fun slots(parent: LinearLayout, scroll: ScrollView, group: String, count: Int) {
         val keys = List(count) { "slot_${group}_$it" }
-        val reorder = HomeReorder(scroll, count) { from, to ->
+        fun value(i: Int) = settings.getString(keys[i], null)
+        val reorder = HomeReorder(scroll, count, canGroup = { from,to ->
+            HomeFolder.members(value(from)).size == 1 && HomeFolder.members(value(to)).isNotEmpty()
+        }, group = { from,to ->
+            val source = value(from)
+            val dest = value(to)
+            if (source != null && dest != null) {
+                val folder = HomeFolder.combine(dest,source)
+                if (folder == null) {
+                    val reason = if (source in HomeFolder.members(dest)) "Already in this folder" else "Folder full"
+                    Toast.makeText(requireContext(), reason, Toast.LENGTH_SHORT).show()
+                } else {
+                    settings.edit().remove(keys[from]).putString(keys[to], folder.encode()).apply()
+                    refreshGrid(scroll)
+                    if (HomeFolder.decode(dest) == null) openFolder(keys[to],folder)
+                }
+            }
+        }) { from, to ->
             val values = keys.map { settings.getString(it, null) }.moved(from, to)
             val edit = settings.edit()
             keys.forEachIndexed { index, key -> edit.putString(key, values[index]) }
             edit.apply()
-            val offset = scroll.scrollY
-            val updated = render()
-            updated.post { updated.scrollTo(0, offset) }
+            refreshGrid(scroll)
         }
-        keys.forEachIndexed { index, key -> slot(parent, key, index, reorder) }
+        val grid = GridLayout(requireContext()).apply {
+            columnCount = 3
+            rowCount = 3
+            setPadding(dp(10),dp(8),dp(10),dp(8))
+        }
+        parent.addView(grid, LinearLayout.LayoutParams(-1,-2))
+        if (group == "secondary") {
+            gridTile(grid, getString(R.string.trial_app_name), requireContext().applicationInfo
+                .loadIcon(requireContext().packageManager)) { navigate(Page.CONTROLS) }
+        }
+        keys.forEachIndexed { index, key -> slot(grid, key, index, reorder) }
     }
 
-    private fun slot(parent: LinearLayout, key: String, index: Int, reorder: HomeReorder) {
+    private fun gridTile(grid: GridLayout, label: String, icon: android.graphics.drawable.Drawable?,
+                         click: () -> Unit): View {
+        val position = grid.childCount
+        val layout = GridLayout.LayoutParams(
+            GridLayout.spec(position / 3, GridLayout.CENTER),
+            GridLayout.spec(position % 3, 1f)
+        )
+        layout.width = 0
+        layout.height = dp(110)
+        val tile = if (icon != null) {
+            ImageView(requireContext()).apply {
+                val inset = dp(28)
+                setPadding(inset, inset, inset, inset)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setImageDrawable(icon)
+                colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+            }
+        } else {
+            TextView(requireContext()).apply {
+                gravity = Gravity.CENTER
+                text = "＋"
+                textSize = 28f
+                setTextColor(Color.LTGRAY)
+            }
+        }
+        tile.apply {
+            contentDescription = label
+            isFocusable = true
+            val style = android.util.TypedValue()
+            context.theme.resolveAttribute(android.R.attr.selectableItemBackground, style, true)
+            setBackgroundResource(style.resourceId)
+            setOnClickListener { click() }
+        }
+        grid.addView(tile, layout)
+        return tile
+    }
+
+    private fun slot(parent: GridLayout, key: String, index: Int, reorder: HomeReorder) {
         val pkg = settings.getString(key, null)
-        val selected = apps.firstOrNull { it.applicationInfo.packageName == pkg }
+        val folder = HomeFolder.decode(pkg)
+        if (folder != null) {
+            val tile = gridTile(parent, "${folder.title} folder, ${folder.packages.size} apps",
+                requireContext().folderIcon(folder, ::lookupApp)) { openFolder(key, folder) }
+            reorder.bind(tile, true) { editFolder(key,folder,null) }
+            return
+        }
+        val selected = lookupApp(pkg)
         fun choose() {
             val labels = apps.map { it.label.toString() }.toTypedArray()
             dialog = AlertDialog.Builder(requireContext())
                 .setTitle(getString(R.string.trial_slot, index + 1))
                 .setItems(labels) { _, choice ->
                     settings.edit().putString(key, apps[choice].applicationInfo.packageName).apply()
-                    render()
+                    refreshGrid()
                 }
                 .setNeutralButton(R.string.trial_clear_slot) { _, _ ->
                     settings.edit().remove(key).apply()
-                    render()
+                    refreshGrid()
                 }
                 .setNegativeButton(android.R.string.cancel, null).show()
         }
-        val label = selected?.label?.toString() ?: "＋"
-        action(parent, label, 20) { if (selected == null) choose() else launch(selected) }
-            .apply {
-                centerHomeRow(this)
-                if (selected == null) contentDescription = getString(R.string.trial_slot, index + 1)
-                reorder.bind(this, selected != null, ::choose)
+        val label = selected?.label?.toString() ?: getString(R.string.trial_slot, index + 1)
+        val icon = selected?.let { requireContext().homeIcon(it) }
+        val tile = gridTile(parent,label,icon) { if (selected == null) choose() else launch(selected) }
+        reorder.bind(tile, selected != null, ::choose)
+    }
+
+    private fun lookupApp(pkg: String?) = apps.firstOrNull { it.applicationInfo.packageName == pkg }
+
+    private fun openFolder(key: String, folder: HomeFolder) {
+        dialog = FolderPanel(root, folder, ::lookupApp, ::launch,
+            { member -> editFolder(key,folder,member) },
+            { updated -> saveFolder(key,updated) },
+            { member -> moveOut(key, folder, member) }).also { it.show() }
+    }
+
+    private fun saveFolder(key: String, folder: HomeFolder) {
+        settings.edit().putString(key,folder.encode()).apply()
+        refreshGrid()
+        openFolder(key,folder)
+    }
+
+    private fun siblingSlots(key: String): List<String> {
+        val size = if (key.startsWith("slot_essential_")) TrialApps.ESSENTIAL_SLOTS else 8
+        return (0 until size).map { key.substringBeforeLast('_') + "_" + it }.filterNot { it == key }
+    }
+
+    private fun moveOut(key: String, folder: HomeFolder, member: String) {
+        val slots = siblingSlots(key)
+        val free = slots.firstOrNull { settings.getString(it,null) == null }
+        if (free != null) {
+            settings.edit().putString(key,folder.without(member)).putString(free,member).apply()
+            refreshGrid()
+            return
+        }
+        val swaps = slots.mapNotNull { slot ->
+            val pkg = settings.getString(slot,null) ?: return@mapNotNull null
+            folder.exchange(member,pkg)?.let { Triple(slot,pkg,it) }
+        }
+        val builder = AlertDialog.Builder(requireContext()).setNegativeButton(android.R.string.cancel,null)
+        if (swaps.isEmpty()) {
+            builder.setMessage("This grid is full. Clear a shortcut in this grid first.")
+        } else {
+            builder.setTitle("Grid full · Swap with")
+                .setItems(swaps.map { lookupApp(it.second)?.label ?: it.second }.toTypedArray()) { _, i ->
+                    val (slot,_,updated) = swaps[i]
+                    settings.edit().putString(key,updated.encode()).putString(slot,member).apply()
+                    refreshGrid()
+                }
+        }
+        dialog = builder.show()
+    }
+
+    private fun editFolder(key: String, folder: HomeFolder, member: String?) {
+        val ctx = requireContext()
+        if (member != null) {
+            val free = siblingSlots(key).firstOrNull { settings.getString(it,null) == null }
+            val builder = AlertDialog.Builder(ctx).setTitle(lookupApp(member)?.label ?: member)
+                .setMessage(if (free == null) "Move out to choose a swap. Removing a shortcut keeps the app installed."
+                    else "Move to a free slot or remove the shortcut. The app stays installed.")
+                .setNegativeButton(android.R.string.cancel,null)
+                .setNeutralButton("Remove shortcut") { _,_ ->
+                    settings.edit().putString(key,folder.without(member)).apply()
+                    refreshGrid()
+                }
+            builder.setPositiveButton("Move out") { _,_ -> moveOut(key,folder,member) }
+            dialog = builder.show()
+            return
+        }
+        val actions = mutableListOf("Rename folder", "Manage apps")
+        if (folder.packages.size < HomeFolder.MAX) actions.add("Add app")
+        dialog = AlertDialog.Builder(ctx).setTitle(folder.title)
+            .setItems(actions.toTypedArray()) { _,i ->
+                when (i) {
+                    0 -> {
+                        val name = EditText(ctx).apply {
+                            setSingleLine()
+                            filters = arrayOf(android.text.InputFilter.LengthFilter(30))
+                            setText(folder.title)
+                            selectAll()
+                        }
+                        dialog = AlertDialog.Builder(ctx).setTitle("Rename folder").setView(name)
+                            .setNegativeButton(android.R.string.cancel,null)
+                            .setPositiveButton(R.string.trial_save) { _,_ ->
+                                saveFolder(key,folder.copy(customName = name.text.toString().trim()))
+                            }.show()
+                    }
+                    1 -> {
+                        val labels = folder.packages.map { lookupApp(it)?.label ?: it }
+                        dialog = AlertDialog.Builder(ctx).setTitle("Manage apps")
+                            .setItems(labels.toTypedArray()) { _,pos -> editFolder(key,folder,folder.packages[pos]) }
+                            .setNegativeButton(android.R.string.cancel,null).show()
+                    }
+                    else -> {
+                        val choices = apps.filterNot { it.applicationInfo.packageName in folder.packages }
+                        dialog = AlertDialog.Builder(ctx).setTitle("Add app")
+                            .setItems(choices.map { it.label }.toTypedArray()) { _,pos ->
+                                val pkg = choices[pos].applicationInfo.packageName
+                                saveFolder(key, folder.copy(packages = folder.packages + pkg))
+                            }.setNegativeButton(android.R.string.cancel,null).show()
+                    }
+                }
+            }.setNegativeButton(android.R.string.cancel,null).show()
+    }
+
+    private fun nexusWidgets() {
+        val widget = counters.createView()
+        if (widget != null) list.addView(widget, LinearLayout.LayoutParams(-1, dp(348)))
+        else action(list, getString(R.string.trial_widget_add), 17) { counters.add() }
+
+        val todos = counters.todosProvider()
+        val id = counters.todosId
+        when {
+            id != null -> counters.createView(id)?.let {
+                list.addView(it, LinearLayout.LayoutParams(-1, dp(344)).apply { topMargin = dp(10) })
             }
+            todos != null -> action(list, getString(R.string.trial_todos_add), 17) { counters.add(todos) }
+            else -> text(list, getString(R.string.trial_todos_missing), 16, Color.LTGRAY)
+        }
+        counters.error?.let { text(list, getString(it), 14, Color.LTGRAY) }
     }
 
     private fun widgets() {
-        val nexus = apps.firstOrNull { it.applicationInfo.packageName == TrialApps.NEXUS_NOTE }
-        if (nexus != null || counters.hasWidget) {
-            sourceHeading(getString(R.string.trial_nexus_source))
-            val widget = counters.createView()
-            if (widget != null) list.addView(widget, LinearLayout.LayoutParams(-1, dp(216)))
-            else if (!counters.hasWidget) action(list, getString(R.string.trial_widget_add), 17) { counters.add() }
-            counters.error?.let { text(list, getString(it), 14, Color.LTGRAY) }
-        }
         sourceHeading(getString(R.string.trial_app_name))
         val usage = widgetCard()
-        text(usage, getString(R.string.trial_today), 15, Color.LTGRAY)
+        text(usage, getString(R.string.today_goals, ScreenTimeGoal.UNLOCKS, ScreenTimeGoal.MINUTES), 15, Color.LTGRAY)
         val totals = LinearLayout(requireContext()).apply {
             gravity = Gravity.CENTER_VERTICAL
             usage.addView(this)
         }
-        val unlocks = todayMetric(totals, R.string.trial_unlock_metric)
-        totals.addView(View(requireContext()).apply { setBackgroundColor(Color.DKGRAY) },
-            LinearLayout.LayoutParams(dp(1), dp(46)))
-        val screen = todayMetric(totals, R.string.trial_screen_time)
+        val unlocks = ScreenTimeView(requireContext())
+        todayMetric(totals, R.string.trial_unlock_metric, unlocks)
+        val screen = ScreenTimeView(requireContext())
+        todayMetric(totals, R.string.trial_screen_time, screen)
+        val streaks = todayMetric(totals, R.string.trial_streaks)
         val card = widgetCard()
         val goalHeader = LinearLayout(requireContext()).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -324,28 +570,96 @@ class TrialHomeFragment : BaseFragment() {
             if (values.isNotEmpty()) divider(card)
             values[pkg] = goalRow(card, app, target)
         }
+        remainingAllowances(card)
         if (focus.status == TrackingStatus.READY) {
             val context = requireContext().applicationContext
-            viewLifecycleOwner.lifecycleScope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    try { DailyUsage.read(context, values.keys) } catch (_: SecurityException) { null }
-                }
-                if (usage.parent !== list || page != Page.WIDGETS) return@launch
-                if (result == null) {
-                    text(usage, getString(R.string.trial_tracking_unavailable), 14, Color.LTGRAY)
-                } else {
-                    unlocks.text = result.unlocks.toString()
-                    screen.text = getString(R.string.trial_minutes_value, result.screenMinutes)
-                    for ((pkg, row) in values) {
-                        val remaining = (row.bar.max - result.minutes.getValue(pkg)).coerceIn(0, row.bar.max)
-                        row.label.text = if (remaining == 0) getString(R.string.trial_goal_met)
-                            else getString(R.string.trial_goal_to_reach, remaining)
-                        row.bar.progress = remaining
-                        row.bar.visibility = View.VISIBLE
+            val history = UsageCard(widgetCard(), historyPeriod, ::analyzeUsage, ::showDailyReview) { historyPeriod = it }
+            usageRefresh = viewLifecycleOwner.lifecycleScope.launch {
+                do {
+                    val result = withContext(Dispatchers.IO) {
+                        try { UsageCard.read(context) } catch (_: RuntimeException) { null }
                     }
-                }
+                    if (usage.parent !== list || page != Page.WIDGETS) return@launch
+                    if (result == null) {
+                        history.unavailable()
+                        return@launch
+                    } else {
+                        history.show(result)
+                        val current = result.days.first()
+                        unlocks.showUnlocks(current.unlocks)
+                        screen.showMinutes(current.screenMinutes, current.screenMillis)
+                        val completed = focus.completedToday()
+                        streaks.text = completed.toString()
+                        streaks.contentDescription = getString(R.string.trial_streak_count, completed, FocusSession.GRID_MINUTES)
+                        for ((pkg, row) in values) {
+                            val remaining = (row.bar.max - current.minutes(pkg)).coerceIn(0, row.bar.max)
+                            row.label.text = if (remaining == 0) getString(R.string.trial_goal_met)
+                                else getString(R.string.trial_goal_to_reach, remaining)
+                            row.bar.progress = remaining
+                            row.bar.visibility = View.VISIBLE
+                        }
+                    }
+                    kotlinx.coroutines.delay(60_000)
+                } while (isResumed && usage.parent === list && page == Page.WIDGETS)
             }
         } else action(usage, getString(R.string.trial_tracking_enable), 16) { trackingSetup() }
+    }
+
+    private fun remainingAllowances(card: LinearLayout) {
+        val ctx = requireContext()
+        val quota = SharedViewLimit(ctx)
+        divider(card)
+        val row = LinearLayout(ctx).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(8))
+            card.addView(this, LinearLayout.LayoutParams(-1, -2))
+        }
+        val counters = listOf(
+            SharedViewLimit.PACKAGE to "Instagram",
+            SharedViewLimit.YOUTUBE to "YouTube Shorts",
+            SharedViewLimit.YOUTUBE to "YouTube",
+            MusicQuota.PACKAGE to "YouTube Music"
+        ).map { (pkg, name) ->
+            val cell = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setOnClickListener { appControls() }
+                row.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            val video = name == "YouTube"
+            val icon = try { ctx.packageManager.getApplicationIcon(pkg) }
+                catch (_: android.content.pm.PackageManager.NameNotFoundException) { ctx.packageManager.defaultActivityIcon }
+            cell.addView(android.widget.ImageView(ctx).apply {
+                if (name == "YouTube Shorts") setImageResource(R.drawable.ic_short_video) else setImageDrawable(icon)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(34), dp(34)))
+            val number = text(cell, "", 16, Color.WHITE).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, 0)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            val refresh: () -> Unit = {
+                val music = pkg == MusicQuota.PACKAGE
+                val enabled = if (video) quota.videoEnabled() else if (music) quota.musicEnabled() else quota.enabled(pkg)
+                val maximum = if (video) MusicQuota.VIDEOS else if (music) MusicQuota.LIMIT else quota.maximum(pkg)
+                val used = if (video) quota.videoCount() else if (music) quota.musicCount() else quota.count(pkg)
+                val left = (maximum - used).coerceAtLeast(0)
+                val label = if (enabled) getString(R.string.allowance_left, left) else "—"
+                if (number.text != label) {
+                    number.text = label
+                    cell.contentDescription = "$name, $label"
+                }
+            }
+            refresh
+        }
+        val update = object : Runnable {
+            override fun run() {
+                if (!row.isAttachedToWindow) return
+                counters.forEach { it() }
+                row.postDelayed(this, 2000)
+            }
+        }
+        row.post(update)
     }
 
     private fun sourceHeading(label: String) {
@@ -372,15 +686,26 @@ class TrialHomeFragment : BaseFragment() {
             LinearLayout.LayoutParams(-1, 1))
     }
 
-    private fun todayMetric(parent: LinearLayout, label: Int): TextView {
+    private fun todayMetric(parent: LinearLayout, label: Int,
+                            value: TextView = androidx.appcompat.widget.AppCompatTextView(requireContext())): TextView {
+        if (parent.childCount > 0) {
+            parent.addView(View(requireContext()).apply { setBackgroundColor(Color.DKGRAY) },
+                LinearLayout.LayoutParams(dp(1), dp(46)))
+        }
         val column = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(4), 0, dp(12))
-            parent.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
+            setPadding(0, 0, 0, dp(12))
+            parent.addView(this, LinearLayout.LayoutParams(0, -2, if (label == R.string.trial_screen_time) 1.45f else 1f))
         }
-        val value = text(column, "—", 29, Color.WHITE).apply {
+        value.apply {
+            text = "—"
+            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 0)
+            maxLines = 1
+            setPadding(0, dp(11), 0, 0)
+            androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                this, 12, 27, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            column.addView(this, LinearLayout.LayoutParams(-1, dp(49)))
         }
         text(column, getString(label), 15, Color.LTGRAY).apply {
             gravity = Gravity.CENTER
@@ -563,7 +888,177 @@ class TrialHomeFragment : BaseFragment() {
         app.olauncher.management.ManagedLease(requireContext()).tracked().toSet()
     else settings.getStringSet(INSTALL_DRAFTS, emptySet()).orEmpty()
 
+    private fun editViewLimit(pkg: String, label: String, current: Int) {
+        val ctx = requireContext()
+        val input = EditText(ctx).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            gravity = Gravity.CENTER
+            setSingleLine()
+            setText(current.toString())
+            selectAll()
+        }
+        val editor = AlertDialog.Builder(ctx).setTitle(getString(R.string.reel_edit_title, label)).setView(input)
+            .setMessage(R.string.reel_range).setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok, null).show()
+        dialog = editor
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val value = input.text.toString().toIntOrNull()
+            if (value == null || value !in SharedQuota.validLimits) {
+                input.error = getString(R.string.reel_range)
+                return@setOnClickListener
+            }
+            editor.dismiss()
+            if (value == current) {
+                appControls()
+                return@setOnClickListener
+            }
+            dialog = ManagerRecovery(ctx).authorizeChange(getString(R.string.reel_confirm, label, value)) {
+                if (!localManaged || !SharedViewLimit(ctx).changeMaximum(pkg, value))
+                    Toast.makeText(ctx, R.string.reel_failed, Toast.LENGTH_LONG).show()
+                appControls()
+            }
+        }
+    }
+
+    private fun appControls() {
+        val ctx = requireContext()
+        val quota = SharedViewLimit(ctx)
+        val body = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(16), dp(24), dp(16))
+            setBackgroundColor(Color.BLACK)
+        }
+        val status = when {
+            !managed -> R.string.reel_trial
+            !ReelCounterService.enabled(ctx) -> R.string.reel_disabled
+            !ReelCounterService.connected -> R.string.reel_disconnected
+            else -> R.string.reel_enabled
+        }
+        text(body, getString(status), 15, Color.LTGRAY)
+        if (localManaged) action(body, getString(R.string.reset_today), 17) {
+            dialog?.dismiss()
+            dialog = ManagerRecovery(ctx).authorizeChange(getString(R.string.confirm_reset_today)) {
+                if (!localManaged || !quota.resetToday()) {
+                    Toast.makeText(ctx, R.string.reset_failed, Toast.LENGTH_LONG).show()
+                } else {
+                    historyPeriod = 0
+                    navigate(Page.WIDGETS)
+                }
+            }
+        }
+        val permanent = if (managed) listedPackages() else emptySet()
+        for ((pkg, labelId) in listOf(SharedViewLimit.PACKAGE to R.string.reel_title,
+                SharedViewLimit.YOUTUBE to R.string.shorts_title)) {
+            val label = getString(labelId)
+            text(body, label, 20, Color.WHITE)
+            text(body, getString(R.string.reel_count, quota.count(pkg), quota.maximum(pkg)), 28, Color.WHITE)
+            val active = quota.enabled(pkg)
+            if (!active) text(body, getString(R.string.limit_off), 15, Color.LTGRAY)
+            if (managed && quota.exhausted(pkg))
+                text(body, getString(R.string.reel_limit), 15, Color.LTGRAY)
+            if (pkg in permanent)
+                text(body, getString(R.string.reel_permanent), 15, Color.LTGRAY)
+            if (localManaged) action(body, getString(R.string.reel_edit), 17) {
+                dialog?.dismiss()
+                editViewLimit(pkg, label, quota.maximum(pkg))
+            }
+            if (localManaged) {
+                val button = getString(if (active) R.string.disable_limit else R.string.enable_limit)
+                action(body, button, 17) {
+                    dialog?.dismiss()
+                    dialog = ManagerRecovery(ctx).authorizeChange(getString(R.string.toggle_limit, button, label)) {
+                        if (!localManaged || !quota.setEnabled(pkg, !active))
+                            Toast.makeText(ctx, R.string.reel_failed, Toast.LENGTH_LONG).show()
+                        appControls()
+                    }
+                }
+            }
+        }
+        if (localManaged) action(body, getString(R.string.reset_counts), 17) {
+            dialog?.dismiss()
+            dialog = ManagerRecovery(ctx).authorizeChange(getString(R.string.confirm_counts)) {
+                if (!localManaged || !quota.resetCounts())
+                    Toast.makeText(ctx, R.string.reset_failed, Toast.LENGTH_LONG).show()
+                appControls()
+            }
+        }
+        text(body, getString(R.string.reel_info), 15, Color.LTGRAY)
+        if (localManaged) for (video in listOf(true, false)) {
+            divider(body)
+            val title = getString(if (video) R.string.video_label else R.string.music_label)
+            text(body, title, 20, Color.WHITE)
+            text(body, getString(R.string.reel_count, if (video) quota.videoCount() else quota.musicCount(), if (video) MusicQuota.VIDEOS else MusicQuota.LIMIT), 28, Color.WHITE)
+            val enabled = if (video) quota.videoEnabled() else quota.musicEnabled()
+            if ((if (video) SharedViewLimit.YOUTUBE else MusicQuota.PACKAGE) in permanent) text(body, getString(R.string.reel_permanent), 15, Color.LTGRAY)
+            if (enabled && (if (video) quota.videoBlocked() else quota.musicBlocked())) text(body, getString(R.string.reel_limit), 15, Color.LTGRAY)
+            text(body, getString(if (video) R.string.video_explain else R.string.music_explain), 15, Color.LTGRAY)
+            if (!MusicCounterService.connected) {
+                if (enabled) text(body, getString(R.string.music_disconnected), 15, Color.LTGRAY)
+                action(body, getString(R.string.music_access), 17) {
+                    dialog?.dismiss()
+                    open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }
+            }
+            if (MusicCounterService.connected || enabled) {
+                val button = getString(if (enabled) R.string.disable_limit else R.string.enable_limit)
+                action(body, button, 17) {
+                    dialog?.dismiss()
+                    dialog = ManagerRecovery(ctx).authorizeChange(getString(R.string.toggle_limit, button, title)) {
+                        if (!localManaged || !quota.setPlaybackEnabled(video, !enabled))
+                            Toast.makeText(ctx, R.string.reel_failed, Toast.LENGTH_LONG).show()
+                        appControls()
+                    }
+                }
+                action(body, getString(if (video) R.string.video_reset else R.string.music_reset), 17) {
+                    dialog?.dismiss()
+                    dialog = ManagerRecovery(ctx).authorizeChange(getString(if (video) R.string.video_confirm else R.string.music_confirm)) {
+                        if (!localManaged || !quota.resetPlayback(video))
+                            Toast.makeText(ctx, R.string.reset_failed, Toast.LENGTH_LONG).show()
+                        appControls()
+                    }
+                }
+            }
+        }
+        dialog = AlertDialog.Builder(ctx).setTitle(R.string.app_controls).setView(ScrollView(ctx).apply { addView(body) })
+            .setPositiveButton(R.string.reel_settings) { _, _ ->
+                if (localManaged && ReelCounterService.enabled(ctx)) {
+                    dialog = ManagerRecovery(ctx).authorizeChange(getString(R.string.reel_settings)) {
+                        open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                } else open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+            .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun adaptiveSettings() {
+        val pause = AdaptivePause(requireContext())
+        val active = pause.active
+        val state = if (active != null) {
+            val until = android.text.format.DateFormat.getTimeFormat(requireContext()).format(java.util.Date(pause.until))
+            "${active.label} paused until $until"
+        } else if (!pause.enabled) "Off" else if (!pause.canExpire) "Needs Alarms & reminders access" else "On · No active pause"
+        fun authorize(title: String, enabled: Boolean) {
+            dialog = ManagerRecovery(requireContext()).authorizeChange(title) {
+                pause.stop(enabled)
+                adaptiveSettings()
+            }
+        }
+        val change = if (pause.enabled) "Turn off" else "Turn on"
+        val builder = AlertDialog.Builder(requireContext()).setTitle("Adaptive restrictions")
+            .setMessage("$state\n\nOpening Daily review can pause one app for 15, 30 or 45 minutes. Only Instagram, YouTube and YouTube Music are eligible. Existing blocks and daily limits still apply.")
+            .setPositiveButton("Done",null)
+            .setNegativeButton(change) { _, _ -> authorize("$change adaptive restrictions",!pause.enabled) }
+        if (active != null) builder.setNeutralButton("End pause") { _, _ -> authorize("End this pause",true) }
+        if (active == null && !pause.canExpire && Build.VERSION.SDK_INT >= 31)
+            builder.setNeutralButton("Alarms") { _, _ ->
+                open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:" + requireContext().packageName)))
+            }
+        dialog = builder.show()
+    }
+
     private fun controls() {
+        if (localManaged) action(list,"Adaptive restrictions",21) { adaptiveSettings() }
+        action(list, getString(R.string.app_controls), 21) { appControls() }
         action(list, getString(restrictionsLabel), 21) { navigate(Page.INSTALL_RULES) }
         if (localManaged && android.os.Build.VERSION.SDK_INT >= 28) {
             val navigation = ManagedNavigation(requireContext())
@@ -575,6 +1070,8 @@ class TrialHomeFragment : BaseFragment() {
                 }
             }
         }
+        soundControls()
+        if (localManaged && android.os.Build.VERSION.SDK_INT >= 28) realityControls()
         action(list, "Scheduled access", 21) { schedule.configure { dialog = it; it.show() } }
         action(list, getString(R.string.trial_tools), 21) { navigate(Page.TOOLS) }
         if (managed && !localManaged) action(list, getString(R.string.managed_app_requests), 21) {
@@ -597,6 +1094,11 @@ class TrialHomeFragment : BaseFragment() {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.trial_widget_remove_confirm) { _, _ -> counters.remove() }.show()
         } else action(list, getString(R.string.trial_widget_add), 21) { counters.add() }
+        counters.todosId?.let { id ->
+            action(list, getString(R.string.trial_todos_remove), 21) { counters.remove(id) }
+        } ?: counters.todosProvider()?.let { provider ->
+            action(list, getString(R.string.trial_todos_add), 21) { counters.add(provider) }
+        }
         counters.error?.let { text(list, getString(it), 14, Color.LTGRAY) }
         action(list, getString(R.string.trial_switch_home), 21) { open(Intent(Settings.ACTION_HOME_SETTINGS)) }
         action(list, getString(R.string.trial_quiet_settings), 21) { quietSettings() }
@@ -729,10 +1231,308 @@ class TrialHomeFragment : BaseFragment() {
 
     private companion object { const val INSTALL_DRAFTS = "install_rule_drafts" }
 
+    private fun showEffectiveness() {
+        val history = app.olauncher.data.RealityHistory(requireContext())
+        history.settle()
+        val body = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(12), dp(24), dp(12))
+            setBackgroundColor(Color.BLACK)
+        }
+        text(body, getString(R.string.reality_explanation), 14, Color.LTGRAY)
+        resources.getStringArray(R.array.reality_comments).map { it to history.stats(it) }
+            .sortedWith(compareByDescending<Pair<String, app.olauncher.data.CommentStats>> { it.second.candidate }
+                .thenByDescending { it.second.shown > 0 }.thenByDescending { it.second.weight })
+            .forEach { (message, stats) ->
+                text(body, message, 17, Color.WHITE).setPadding(0, dp(20), 0, 0)
+                val rate = if (stats.attempts == 0) "—" else "${100 * stats.worked / stats.attempts}%"
+                text(body, getString(R.string.reality_results, stats.shown, stats.worked, rate,
+                    stats.short, stats.continued, stats.full), 13, Color.LTGRAY)
+                if (stats.candidate) text(body, getString(R.string.reality_candidate), 13, 0xffffcc80.toInt())
+            }
+        dialog = AlertDialog.Builder(requireContext()).setTitle(R.string.reality_effectiveness)
+            .setView(ScrollView(requireContext()).apply { addView(body) })
+            .setPositiveButton(android.R.string.ok, null).show()
+    }
+
+    private fun realityControls() {
+        val enabled = settings.getBoolean(RealityMonitor.ENABLED, true)
+        val access = app.olauncher.data.PhoneInactivity(requireContext()).access() == TrackingStatus.READY
+        val label = when {
+            !enabled -> R.string.reality_off
+            !access -> R.string.reality_access
+            else -> R.string.reality_on
+        }
+        action(list, getString(label), 21) {
+            val change = if (enabled) R.string.reality_disable else R.string.reality_enable
+            val builder = AlertDialog.Builder(requireContext()).setTitle(R.string.reality_title)
+                .setView(LinearLayout(requireContext()).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(22), dp(12), dp(22), 0)
+                    setBackgroundColor(Color.BLACK)
+                    text(this, getString(R.string.reality_info), 16, Color.LTGRAY)
+                    action(this, getString(R.string.reality_effectiveness), 19) {
+                        dialog?.dismiss()
+                        showEffectiveness()
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .setNeutralButton(R.string.reality_preview) { _, _ ->
+                    open(RealityActivity.intent(requireContext()))
+                }
+            if (!access && enabled) builder.setPositiveButton(R.string.reality_usage) { _, _ ->
+                open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            } else builder.setPositiveButton(change) { _, _ ->
+                dialog = ManagerRecovery(requireContext()).authorizeChange(
+                    getString(change) + " " + getString(R.string.reality_title)
+                ) {
+                    settings.edit().putBoolean(RealityMonitor.ENABLED, !enabled).apply()
+                    render()
+                }
+            }
+            dialog = builder.show()
+        }
+        if (enabled && !RealityActivity.canLock(requireContext())) {
+            action(list, getString(R.string.reality_allow_lock), 21) {
+                val admin = android.content.ComponentName(requireContext(),
+                    app.olauncher.management.BoringDeviceAdmin::class.java)
+                open(Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+                    .putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+                    .putExtra(android.app.admin.DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                        getString(R.string.reality_lock_reason)))
+            }
+        }
+    }
+
+    private fun soundControls() {
+        val audio = requireContext().getSystemService(AudioManager::class.java)
+        fun label() = getString(if (audio.ringerMode == AudioManager.RINGER_MODE_SILENT)
+            R.string.silent_mode_on else R.string.silent_mode_off)
+        val row = action(list, label(), 21) {
+            val current = audio.ringerMode
+            val target = if (current == AudioManager.RINGER_MODE_SILENT) {
+                settings.getInt("before_silent", AudioManager.RINGER_MODE_NORMAL)
+            } else {
+                settings.edit().putInt("before_silent", current).apply()
+                AudioManager.RINGER_MODE_SILENT
+            }
+            try {
+                audio.ringerMode = target
+                if (audio.ringerMode != target) soundPermission()
+            } catch (_: SecurityException) {
+                soundPermission()
+            }
+        }
+        val listener = object : View.OnAttachStateChangeListener {
+            private val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (row.isAttachedToWindow) row.text = label()
+                }
+            }
+            override fun onViewAttachedToWindow(v: View) {
+                row.text = label()
+                ContextCompat.registerReceiver(v.context, receiver, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION),
+                    ContextCompat.RECEIVER_NOT_EXPORTED)
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                v.context.unregisterReceiver(receiver)
+            }
+        }
+        row.addOnAttachStateChangeListener(listener)
+        if (row.isAttachedToWindow) listener.onViewAttachedToWindow(row)
+        connectionControls()
+        action(list, getString(R.string.ringtone_settings), 21) { open(Intent(Settings.ACTION_SOUND_SETTINGS)) }
+    }
+
+    private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (view != null && page == Page.CONTROLS) {
+            if (granted) render() else open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+        }
+    }
+
+    private fun canAccessBluetooth() = Build.VERSION.SDK_INT < 31 ||
+        ContextCompat.checkSelfPermission(requireContext(), android.Manifest.permission.BLUETOOTH_CONNECT) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    @Suppress("DEPRECATION")
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun connectionControls() {
+        val ctx = requireContext()
+        val wifi = ctx.applicationContext.getSystemService(WifiManager::class.java)
+        val adapter = ctx.getSystemService(BluetoothManager::class.java)?.adapter
+        fun devices() = open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+        val wifiRow = action(list, getString(R.string.wifi_settings), 21) {
+            val changed = try {
+                managed && wifi != null && wifi.setWifiEnabled(!wifi.isWifiEnabled)
+            } catch (_: SecurityException) { false }
+            if (!changed) open(Intent(Settings.ACTION_WIFI_SETTINGS))
+        }
+        val line = LinearLayout(ctx).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            list.addView(this, LinearLayout.LayoutParams(-1, -2))
+        }
+        val bluetoothRow = action(line, getString(R.string.bluetooth_devices), 21) {
+            if (!managed || adapter == null) devices()
+            else if (Build.VERSION.SDK_INT >= 31 && !canAccessBluetooth()) {
+                bluetoothPermission.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                val changed = try {
+                    if (adapter.isEnabled) adapter.disable() else adapter.enable()
+                } catch (_: SecurityException) { false }
+                if (!changed) devices()
+            }
+        }
+        bluetoothRow.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        line.addView(android.widget.ImageButton(ctx).apply {
+            setImageResource(R.drawable.ic_bluetooth_settings)
+            contentDescription = getString(R.string.bluetooth_devices)
+            val typed = android.util.TypedValue()
+            ctx.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, typed, true)
+            setBackgroundResource(typed.resourceId)
+            setOnClickListener { devices() }
+        }, LinearLayout.LayoutParams(dp(52), dp(52)))
+
+        fun updateState() {
+            val wifiLabel = when (wifi?.wifiState) {
+                WifiManager.WIFI_STATE_ENABLED -> R.string.wifi_on
+                WifiManager.WIFI_STATE_DISABLED -> R.string.wifi_off
+                WifiManager.WIFI_STATE_ENABLING, WifiManager.WIFI_STATE_DISABLING -> R.string.wifi_changing
+                else -> R.string.wifi_settings
+            }
+            wifiRow.setText(wifiLabel)
+            wifiRow.isEnabled = wifiLabel != R.string.wifi_changing
+            val label = when {
+                adapter == null -> R.string.bluetooth_devices
+                !canAccessBluetooth() -> if (managed) R.string.bluetooth_access else R.string.bluetooth_devices
+                else -> when (adapter.state) {
+                    BluetoothAdapter.STATE_ON -> R.string.bluetooth_on
+                    BluetoothAdapter.STATE_OFF -> R.string.bluetooth_off
+                    else -> R.string.bluetooth_changing
+                }
+            }
+            bluetoothRow.setText(label)
+            bluetoothRow.isEnabled = label != R.string.bluetooth_changing
+        }
+
+        val listener = object : View.OnAttachStateChangeListener {
+            private val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (line.isAttachedToWindow) updateState()
+                }
+            }
+            override fun onViewAttachedToWindow(v: View) {
+                // Bluetooth broadcasts can originate outside the system UID. Read state from the
+                // managers directly and never take a toggle action from a broadcast.
+                ContextCompat.registerReceiver(ctx, receiver, IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION).apply {
+                    addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+                }, ContextCompat.RECEIVER_EXPORTED)
+                updateState()
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                ctx.unregisterReceiver(receiver)
+            }
+        }
+        line.addOnAttachStateChangeListener(listener)
+        if (line.isAttachedToWindow) listener.onViewAttachedToWindow(line)
+    }
+
+    private fun soundPermission() {
+        dialog = AlertDialog.Builder(requireContext())
+            .setTitle(R.string.silent_permission_title)
+            .setMessage(R.string.silent_permission_note)
+            .setPositiveButton(R.string.silent_permission_open) { _, _ ->
+                open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            }
+            .setNeutralButton(R.string.sound_settings) { _, _ -> open(Intent(Settings.ACTION_SOUND_SETTINGS)) }
+            .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
+    private fun showDailyReview() {
+        val store = ReviewStore(requireContext().applicationContext)
+        val markdown = ReviewMarkdown(requireContext())
+        var source = store.read()
+        val builder = AlertDialog.Builder(requireContext())
+        val message = ReviewText(builder.context).apply {
+            textSize = 16f
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setPadding(dp(24),dp(12),dp(24),dp(12))
+            text = markdown.render(reviewMarkup(source))
+        }
+        val content = ScrollView(builder.context).apply {
+            addView(message, ViewGroup.LayoutParams(-1, -2))
+        }
+        val panel = builder.setTitle("Daily review")
+            .setView(content)
+            .setNegativeButton("30 days") { _, _ ->
+                dialog = AlertDialog.Builder(requireContext())
+                    .setTitle("Last 30 days")
+                    .setMessage(markdown.render(reviewMarkup(store.history())))
+                    .setPositiveButton("Done", null).show()
+            }
+            .setPositiveButton("Done", null).show()
+        dialog = panel
+        fun update(raw: String) {
+            if (source == raw || !panel.isShowing) return
+            source = raw
+            message.text = markdown.render(reviewMarkup(raw))
+        }
+        val stop = store.observe(::update)
+        message.onVisible = {
+            if (panel.isShowing && isResumed && !store.hasStarted()) store.displayed(source)
+        }
+        message.invalidate()
+        val refresh = viewLifecycleOwner.lifecycleScope.launch {
+            while (panel.isShowing) {
+                kotlinx.coroutines.delay(5000L)
+                update(store.read())
+            }
+        }
+        panel.setOnDismissListener {
+            message.onVisible = null
+            refresh.cancel()
+            stop()
+        }
+    }
+
+    private fun analyzeUsage(digest: UsageDigest) {
+        val markdown = ReviewMarkdown(requireContext())
+        val summary = reviewMarkup(digest.summary())
+        val panel = AlertDialog.Builder(requireContext())
+            .setTitle("On this phone")
+            .setMessage(markdown.render(summary))
+            .setPositiveButton("Done", null)
+            .setNeutralButton("Download Nano", null)
+            .show()
+        dialog = panel
+        val download = panel.getButton(AlertDialog.BUTTON_NEUTRAL)
+        var analysis: kotlinx.coroutines.Job? = null
+        fun runAnalysis(fetch: Boolean) {
+            download.visibility = android.view.View.GONE
+            val progress = if (fetch) "Requesting model download…" else "Checking Gemini Nano…"
+            panel.setMessage(markdown.render("$summary\n\n$progress"))
+            analysis = viewLifecycleOwner.lifecycleScope.launch {
+                val result = NanoCoach.analyze(digest, fetch)
+                if (!panel.isShowing) return@launch
+                panel.setMessage(markdown.render("$summary\n\n${reviewMarkup(result)}\n\n*Only usage totals and unlock counts are analyzed. No chats or searches.*"))
+                if (NanoCoach.status == "Download available") download.visibility = android.view.View.VISIBLE
+            }
+        }
+        panel.setOnDismissListener { analysis?.cancel() }
+        download.setOnClickListener { runAnalysis(true) }
+        runAnalysis(false)
+    }
+
     private fun quietSettings() {
         dialog = AlertDialog.Builder(requireContext()).setTitle(R.string.trial_quiet_settings)
             .setMessage(R.string.trial_quiet_note)
-            .setPositiveButton("WhatsApp") { _, _ -> appNotifications(TrialApps.WHATSAPP) }
+            .setPositiveButton("WhatsApp") { _, _ ->
+                dialog = AlertDialog.Builder(requireContext())
+                    .setTitle("WhatsApp quick reply")
+                    .setMessage("Allow message notifications. For privacy, hide lock screen content until authenticated. Expand a WhatsApp notification and use Reply instead of tapping the conversation. Samsung controls the unlock method.")
+                    .setPositiveButton("Notifications") { _, _ -> appNotifications(TrialApps.WHATSAPP) }
+                    .setNeutralButton("Lock screen") { _, _ -> open(Intent("android.settings.LOCK_SCREEN_SETTINGS")) }
+                    .setNegativeButton(android.R.string.cancel, null).show()
+            }
             .setNeutralButton("NexusNote") { _, _ -> appNotifications(TrialApps.NEXUS_NOTE) }
             .setNegativeButton(android.R.string.cancel, null).show()
     }
@@ -802,7 +1602,16 @@ class TrialHomeFragment : BaseFragment() {
     }
 
     private fun openApp(app: LauncherActivityInfo) {
-        try { launcher.startMainActivity(app.componentName, Process.myUserHandle(), null, null) }
+        try {
+            // A launch can race the install broadcast. Rebuild from the saved rules, never
+            // grant a one-off exception to the tapped package.
+            val context = requireContext()
+            val policy = context.getSystemService(android.app.admin.DevicePolicyManager::class.java)
+            if (policy.isDeviceOwnerApp(context.packageName) && !policy.isLockTaskPermitted(app.componentName.packageName)) {
+                ManagedNavigation.refreshAfterChange(context)
+            }
+            launcher.startMainActivity(app.componentName, Process.myUserHandle(), null, null)
+        }
         catch (_: Exception) { Toast.makeText(requireContext(), R.string.trial_open_failed, Toast.LENGTH_LONG).show() }
     }
 

@@ -2,15 +2,24 @@
 <!-- Personal trial fork. Usage Access is opt-in for screen/lock-event accounting. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="PackageVisibilityPolicy,QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Widget access is granted through Android's widget binding confirmation. -->
     <uses-permission android:name="android.permission.BIND_APPWIDGET" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="app.boring.news.READ" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="com.samsung.android.knox.permission.KNOX_APP_MGMT" />
-    <application android:allowBackup="false" android:icon="@mipmap/ic_launcher" android:label="@string/trial_app_name"
+    <application android:name=".management.BoringApplication"
+        android:allowBackup="false" android:icon="@mipmap/ic_launcher" android:label="@string/trial_app_name"
         android:roundIcon="@mipmap/ic_launcher_round" android:supportsRtl="true" android:theme="@style/TrialTheme">
         <service android:name=".management.ManagedPackageService"
             android:enabled="@bool/enable_managed_package_service" android:exported="true"
@@ -22,6 +31,9 @@
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.PACKAGE_ADDED" />
@@ -42,7 +54,28 @@
             </intent-filter>
         </activity>
         <activity android:name=".management.RequestsActivity" android:exported="false" />
+        <activity android:name=".ui.RealityActivity" android:exported="false"
+            android:taskAffinity="${applicationId}.reality" android:excludeFromRecents="true"
+            android:noHistory="true" />
+        <activity android:name=".ui.StreakActivity" android:exported="false"
+            android:taskAffinity="${applicationId}.streak" android:excludeFromRecents="true"
+            android:noHistory="true" />
         <activity android:name=".ui.WidgetConfigurationActivity" android:exported="false" />
+        <service android:name=".management.MusicCounterService"
+            android:exported="false" android:label="@string/music_service"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data android:name="android.service.notification.default_filter_types" android:value="" />
+            <meta-data android:name="android.service.notification.disabled_filter_types"
+                android:value="ongoing|conversations|alerting|silent" />
+        </service>
+        <service android:name=".ui.ReelCounterService" android:exported="true"
+            android:label="@string/reel_service" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/reel_counter" />
+        </service>
         <service android:name=".ui.FocusWallpaper" android:exported="true"
             android:label="@string/focus_wallpaper" android:permission="android.permission.BIND_WALLPAPER">
             <intent-filter><action android:name="android.service.wallpaper.WallpaperService" /></intent-filter>

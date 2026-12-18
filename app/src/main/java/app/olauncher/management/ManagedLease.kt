@@ -58,7 +58,9 @@ internal class ManagedLease(private val context: Context) {
 
     fun releaseRule(pkg: String): Boolean {
         if (store.getBoolean("install:$pkg", false) && !installs.setAllowed(pkg, true)) return false
-        if (target(pkg) == Target.INSTALLED && policy.setPackagesSuspended(admin, arrayOf(pkg), false).isNotEmpty()) return false
+        val dailyBlock = pkg in SharedViewLimit.managedApps && SharedViewLimit(context).mustSuspend(pkg)
+        if (dailyBlock) SharedViewLimit(context).reconcile()
+        if (target(pkg) == Target.INSTALLED && policy.setPackagesSuspended(admin, arrayOf(pkg), dailyBlock).isNotEmpty()) return false
         alarms.cancel(alarm(pkg))
         alarms.cancel(alarm(pkg, backup = true))
         return store.edit().remove("local:$pkg").remove("track:$pkg").remove("until:$pkg").remove("install:$pkg").remove("boot:$pkg").commit()
@@ -131,6 +133,7 @@ internal class ManagedLease(private val context: Context) {
     fun tracked() = store.all.keys.filter { it.startsWith("track:") }.map { it.removePrefix("track:") }
 
     fun grant(pkg: String, deadline: Long): Boolean {
+        if (pkg in SharedViewLimit.managedApps && SharedViewLimit(context).mustSuspend(pkg)) return false
         val remaining = deadline - SystemClock.elapsedRealtime()
         if (remaining !in 1L..900_000L || !store.getBoolean("track:$pkg",false) || !canGrant(pkg) || boot < 0) return false
         if (!scheduleExpiry(pkg, deadline)) return false
@@ -146,12 +149,18 @@ class LeaseReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val leases = ManagedLease(context)
         val pkg = intent.data?.schemeSpecificPart
+        if (pkg == null || pkg in SharedViewLimit.managedApps) SharedViewLimit(context).reconcile()
         if (pkg != null) {
             if (pkg in leases.tracked()) leases.reconcile(pkg)
             if (intent.action == Intent.ACTION_PACKAGE_ADDED || intent.action == Intent.ACTION_PACKAGE_REMOVED) {
                 ManagedNavigation.refreshAfterChange(context)
             }
-        } else leases.tracked().forEach { leases.reconcile(it) }
+        } else {
+            leases.tracked().forEach { leases.reconcile(it) }
+            if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                ManagedNavigation.refreshAfterChange(context)
+            }
+        }
     }
     companion object {
         const val EXPIRE = "app.olauncher.EXPIRE_MANAGED_ACCESS"

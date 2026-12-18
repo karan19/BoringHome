@@ -8,7 +8,11 @@ if (knoxSdk && !file(knoxSdk).isFile()) {
 android {
     sourceSets.main.java.srcDir(knoxSdk ? 'src/samsungPolicy/java' : 'src/standardPolicy/java')
     def offlineEnrollmentAssets = providers.gradleProperty('offlineEnrollmentAssets').orNull
-    if (offlineEnrollmentAssets) sourceSets.release.assets.srcDir(file(offlineEnrollmentAssets))
+    if (offlineEnrollmentAssets) {
+        sourceSets.release.assets.srcDir(file(offlineEnrollmentAssets))
+        sourceSets.release.manifest.srcFile('src/offline/AndroidManifest.xml')
+    }
+    androidResources { ignoreAssetsPatterns.addAll(["home-background.webp", "home-background-2.webp"]) }
     compileSdk 36
 
     compileOptions {
@@ -23,10 +27,10 @@ android {
     defaultConfig {
         // Personal trial fork: installs beside upstream Olauncher and the earlier prototype.
         applicationId "app.boring.olauncher"
-        minSdkVersion 24
+        minSdkVersion 26
         targetSdkVersion 36
-        versionCode 142
-        versionName "v6.11.16-boring-home"
+        versionCode 217
+        versionName "v6.11.91-boring-home"
 
         resourceConfigurations += ["en", "ar", "cs", "da", "de", "el", "es-rES", "es-rUS", "fa", "fi", "fr", "iw", "hi", "hr", "hu", "in", "it", "ja", "ko", "nb", "nl", "pl", "pt-rBR", "ro", "ru-rRU", "sv", "th", "tr", "uk", "vi", "zh", "zh-rTW"]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -80,6 +84,8 @@ dependencies {
 
     //Material dependency
     implementation libs.material
+    implementation "io.noties.markwon:core:4.6.2"
+    implementation "com.google.mlkit:genai-prompt:1.0.0"
 
     testImplementation libs.junit
 }

@@ -97,6 +97,7 @@ internal class ManagerRecovery(private val context: Context) {
         for (pkg in leases.tracked()) {
             check(leases.releaseRule(pkg))
         }
+        SharedViewLimit(context).release()
         policy.setUninstallBlocked(admin, context.packageName, false)
         policy.clearPackagePersistentPreferredActivities(admin, context.packageName)
         policy.clearDeviceOwnerApp(context.packageName)

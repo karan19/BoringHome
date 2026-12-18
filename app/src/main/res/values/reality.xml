@@ -1,0 +1,88 @@
+<resources>
+    <plurals name="reality_worked">
+        <item quantity="one">Worked %1$d time</item>
+        <item quantity="other">Worked %1$d times</item>
+    </plurals>
+    <string name="reality_effectiveness">Effectiveness</string>
+    <string name="reality_explanation">Worked means at least 3 minutes away. Shorter breaks earn partial credit. A full 50 minutes counts more when choosing future prompts. Rates exclude interruptions and previews.</string>
+    <string name="reality_results">%1$d shown · %2$d worked · %3$s\n%4$d short · %5$d continued · %6$d full breaks</string>
+    <string name="reality_candidate">Consider replacing · continued at least 80 percent of the time</string>
+    <string name="reality_title">Reality Check</string>
+    <string name="reality_on">Reality Check · On</string>
+    <string name="reality_off">Reality Check · Off</string>
+    <string name="reality_access">Reality Check · Set up</string>
+    <string name="reality_info">Every 1–3 minutes in other apps, pause for five seconds. Essentials, NexusNote, WhatsApp and calls are always exempt. Locking resets the timer. Usage stays on this phone.</string>
+    <string name="reality_disable">Turn off</string>
+    <string name="reality_enable">Turn on</string>
+    <string name="reality_usage">Open Usage Access</string>
+    <string name="reality_preview">Preview</string>
+    <string name="reality_close_preview">Close preview</string>
+    <string name="reality_lock">Put phone away</string>
+    <string name="reality_home">Return Home</string>
+    <string name="reality_allow_lock">Enable “Put phone away”</string>
+    <string name="reality_lock_reason">Allow Boring Home to lock the screen when you choose “Put phone away” during a Reality Check.</string>
+    <string name="reality_lock_failed">Couldn\'t lock the phone. Use the side button.</string>
+    <string name="reality_continue">Continue</string>
+    <string name="reality_countdown">Continue (%1$ds)</string>
+    <string name="reality_time">%1$d min in %2$s this session</string>
+    <string-array name="reality_comments">
+        <item>🤨 What are you doing?</item>
+        <item>🙄 Seriously? Again?</item>
+        <item>🔍 Did you find what you came here for?</item>
+        <item>🫡 How’s that productive day going?</item>
+        <item>⏱️ Wasn’t this supposed to take a minute?</item>
+        <item>👀 Still scrolling?</item>
+        <item>🤔 Is this really how you want to spend today?</item>
+        <item>🍿 Another video should fix everything.</item>
+        <item>🧐 Ah, yes. Very important research.</item>
+        <item>👏 Your future self must be so proud.</item>
+        <item>🤖 The algorithm misses you already.</item>
+        <item>🌱 Have you considered having a life?</item>
+        <item>🎯 What exactly is the end goal here?</item>
+        <item>💭 Imagine what you could’ve done by now.</item>
+        <item>⌚ Just checking the time, were we?</item>
+        <item>🏆 Congratulations. You’ve achieved nothing.</item>
+        <item>⏳ Another minute you’ll never get back.</item>
+        <item>😴 Don’t worry. Your dreams can wait.</item>
+        <item>🏃 Your thumb just hit its step goal.</item>
+        <item>📰 Breaking news. There’s more internet.</item>
+        <item>📅 At this rate, you’ll reach the bottom by Thursday.</item>
+        <item>🛋️ The sofa has accepted you as one of its own.</item>
+        <item>☕ Your coffee was hot when we started.</item>
+        <item>💔 Should I tell your to-do list you’re seeing someone else?</item>
+        <item>🏅 One more scroll and they name a street after you.</item>
+        <item>💸 The algorithm would like to thank its biggest sponsor.</item>
+        <item>🕵️ You came here for one thing. Any idea what it was?</item>
+        <item>📝 Shall I pencil in another “last five minutes”?</item>
+        <item>🏅 Congratulations. You lasted four minutes.</item>
+        <item>🔓 Did your life change since the last unlock?</item>
+        <item>🏃 What exactly are we escaping this time?</item>
+        <item>🙄 Your future self just rolled his eyes.</item>
+        <item>📆 Another urgent meeting with absolutely nothing.</item>
+        <item>🫠 You weren’t bored. You were uncomfortable being bored.</item>
+        <item>🎯 Imagine what you could finish with this consistency.</item>
+        <item>📱 The phone was doing perfectly fine without you.</item>
+        <item>🧭 You came here looking for something. Was it purpose?</item>
+        <item>📦 Your attention span has requested a transfer.</item>
+        <item>💸 You’re not short on time. You’re just generous with it here.</item>
+        <item>🌅 Somewhere, the life you keep planning is waiting for you.</item>
+        <item>☕ You said you needed a break. From what, exactly?</item>
+        <item>🏆 Your ambitions would love this level of commitment.</item>
+        <item>🚦 How many more distractions until you feel ready to start?</item>
+        <item>🔄 You keep checking for updates. When was your last one?</item>
+        <item>📈 Another minute invested in someone else’s life.</item>
+        <item>🔁 You’re remarkably consistent at avoiding consistency.</item>
+        <item>⌛ Is this what you meant when you said you needed more time?</item>
+        <item>🪞 The person you want to become wouldn’t be here this often.</item>
+        <item>🎬 You’re consuming the life someone else had the courage to create.</item>
+        <item>⏳ You keep waiting for the right moment while scrolling through it.</item>
+        <item>📅 Your dreams have been moved to tomorrow. Again.</item>
+        <item>🍿 You have time to watch strangers succeed, apparently.</item>
+        <item>⚖️ How much of your life are you willing to trade for temporary entertainment?</item>
+        <item>🤖 You opened this app out of habit. How many other decisions are you making that way?</item>
+        <item>🌤️ One day, you’ll wish you had an ordinary afternoon like this back.</item>
+        <item>🧠 You’re giving your best attention to things you’ll never remember.</item>
+        <item>👀 You know exactly what you should be doing right now.</item>
+        <item>🌱 What would happen if you gave your goals this much attention?</item>
+    </string-array>
+</resources>

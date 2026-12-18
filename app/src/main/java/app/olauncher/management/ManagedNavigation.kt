@@ -40,7 +40,9 @@ internal class ManagedNavigation(private val context: Context) {
         val blocked = ManagedLease(context).tracked().toSet() + otherLaunchers
         val allowed = context.packageManager.getInstalledApplications(0)
             .map { it.packageName }.filterNot { it in blocked }.toTypedArray()
-        if (context.packageName in allowed) policy.setLockTaskPackages(admin, allowed)
+        if (context.packageName in allowed && policy.getLockTaskPackages(admin).toSet() != allowed.toSet()) {
+            policy.setLockTaskPackages(admin, allowed)
+        }
     }
 
     fun enter(activity: Activity) {

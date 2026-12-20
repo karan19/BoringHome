@@ -26,12 +26,22 @@ class TodayStatsTest {
         assertEquals(listOf(midnight, midnight + goal), credits)
     }
 
-    @Test fun separateBreaksCountAndShortBreakDoesNot() {
+    @Test fun nonessentialUseSeparatesBreaksAndShortBreakDoesNotCount() {
+        session.advance(3 * goal, event(goal, SCREEN_ON), event(goal, UNLOCKED),
+            event(goal + 1, NONESSENTIAL_USE),
+            event(goal + 10, SCREEN_OFF), event(goal + 10, LOCKED),
+            event(2 * goal, SCREEN_ON), event(2 * goal, UNLOCKED),
+            event(2 * goal, NONESSENTIAL_USE),
+            event(2 * goal, SCREEN_OFF), event(2 * goal, LOCKED), event(3 * goal, SCREEN_ON))
+        assertEquals(listOf(midnight, midnight + 2 * goal), credits)
+    }
+
+    @Test fun essentialVisitsCarryRemaindersAndNeverDuplicateACompletedBlock() {
         session.advance(3 * goal, event(goal, SCREEN_ON), event(goal, UNLOCKED),
             event(goal + 10, SCREEN_OFF), event(goal + 10, LOCKED),
             event(2 * goal, SCREEN_ON), event(2 * goal, UNLOCKED),
             event(2 * goal, SCREEN_OFF), event(2 * goal, LOCKED), event(3 * goal, SCREEN_ON))
-        assertEquals(listOf(midnight, midnight + 2 * goal), credits)
+        assertEquals(listOf(midnight, midnight + goal + 10), credits)
     }
 
     @Test fun keptMinutesAndScreenOffTimeCombineWithoutIncludingGlance() {

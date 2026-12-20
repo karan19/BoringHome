@@ -45,6 +45,7 @@ import app.olauncher.BuildConfig
 import app.olauncher.management.ManagedNavigation
 import app.olauncher.management.RealityMonitor
 import app.olauncher.management.AdaptivePause
+import app.olauncher.management.MonkMode
 import app.olauncher.management.ManagerRecovery
 import app.olauncher.management.SharedViewLimit
 import app.olauncher.management.MusicCounterService
@@ -57,10 +58,10 @@ import app.olauncher.data.TrialApps
 import app.olauncher.data.FocusSession
 import app.olauncher.data.FocusStore
 import app.olauncher.data.TrackingStatus
+import app.olauncher.data.scoreExemptions
 import app.olauncher.data.UsageHistory
 import app.olauncher.data.ReviewStore
-import app.olauncher.data.NanoCoach
-import app.olauncher.data.UsageDigest
+import app.olauncher.data.ReflectionStore
 import app.olauncher.data.ScreenTimeGoal
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
@@ -79,7 +80,6 @@ class TrialHomeFragment : BaseFragment() {
     private lateinit var counters: NexusCountersWidget
     private val settings by lazy { requireContext().getSharedPreferences("boring_trial", 0) }
     private val schedule by lazy { ScheduledAccess(requireContext(), settings) }
-    private var historyPeriod = 0
     private var usageRefresh: kotlinx.coroutines.Job? = null
     private var pendingLaunch: kotlinx.coroutines.Job? = null
     private val launcher by lazy { requireContext().getSystemService(LauncherApps::class.java) }
@@ -140,10 +140,15 @@ class TrialHomeFragment : BaseFragment() {
         super.onResume()
         UsageHistory.schedule(requireContext().applicationContext)
         val reviews = ReviewStore(requireContext().applicationContext)
+        val reflections = ReflectionStore(requireContext().applicationContext)
+        val monk = MonkMode(requireContext().applicationContext)
+        if (localManaged) monk.initializePersonalBuild()
         dailyJob = viewLifecycleOwner.lifecycleScope.launch {
             kotlinx.coroutines.delay(1200)
             while (isResumed) {
+                monk.evaluate()
                 reviews.refresh()
+                reflections.refresh()
                 kotlinx.coroutines.delay(30_000)
             }
         }
@@ -573,7 +578,8 @@ class TrialHomeFragment : BaseFragment() {
         remainingAllowances(card)
         if (focus.status == TrackingStatus.READY) {
             val context = requireContext().applicationContext
-            val history = UsageCard(widgetCard(), historyPeriod, ::analyzeUsage, ::showDailyReview) { historyPeriod = it }
+            val timeline = UnlockTimelineCard(widgetCard())
+            val history = UsageCard(widgetCard(), ::analyzeUsage, ::showDailyReview)
             usageRefresh = viewLifecycleOwner.lifecycleScope.launch {
                 do {
                     val result = withContext(Dispatchers.IO) {
@@ -581,14 +587,17 @@ class TrialHomeFragment : BaseFragment() {
                     }
                     if (usage.parent !== list || page != Page.WIDGETS) return@launch
                     if (result == null) {
+                        timeline.unavailable()
                         history.unavailable()
                         return@launch
                     } else {
                         history.show(result)
-                        val current = result.days.first()
+                        val current = result.today
                         unlocks.showUnlocks(current.unlocks)
                         screen.showMinutes(current.screenMinutes, current.screenMillis)
-                        val completed = focus.completedToday()
+                        val completions = withContext(Dispatchers.IO) { focus.todayRanges(System.currentTimeMillis()) }
+                        timeline.show(current.unlockEvents.filter { it.countedApp != null }, completions, result.apps)
+                        val completed = completions.size
                         streaks.text = completed.toString()
                         streaks.contentDescription = getString(R.string.trial_streak_count, completed, FocusSession.GRID_MINUTES)
                         for ((pkg, row) in values) {
@@ -941,7 +950,6 @@ class TrialHomeFragment : BaseFragment() {
                 if (!localManaged || !quota.resetToday()) {
                     Toast.makeText(ctx, R.string.reset_failed, Toast.LENGTH_LONG).show()
                 } else {
-                    historyPeriod = 0
                     navigate(Page.WIDGETS)
                 }
             }
@@ -1030,6 +1038,58 @@ class TrialHomeFragment : BaseFragment() {
             .setNegativeButton(android.R.string.cancel, null).show()
     }
 
+    private fun monkSettings() {
+        val ctx = requireContext()
+        val monk = MonkMode(ctx.applicationContext)
+        val now = System.currentTimeMillis()
+        val windows = monk.windows(now)
+        val format = android.text.format.DateFormat.getTimeFormat(ctx)
+        fun time(at: Long) = (if (at >= app.olauncher.data.SharedQuota.midnight()) "tomorrow " else "") +
+            format.format(java.util.Date(at))
+        val state = when {
+            !monk.enabled -> "Off"
+            !monk.canExpire -> "Needs Alarms & reminders access"
+            else -> monk.lastStatus
+        }
+        val schedule = windows.entries.joinToString("\n") { (app, plan) ->
+            val timing = if (plan.active(now)) "until ${time(plan.end)}" else "${time(plan.start)} – ${time(plan.end)}"
+            "${app.label} · $timing"
+        }
+        fun authorize(title: String, action: () -> Unit) {
+            dialog = ManagerRecovery(ctx).authorizeChange(title) {
+                action()
+                monkSettings()
+            }
+        }
+        val rules = monk.rules()
+        val live = if (rules == null) "" else buildString {
+            append("Live limits · continuous use or repeat opens")
+            for ((app,rule) in rules.apps) {
+                append("\n${app.label} · ${rule.session} min or ${rule.opens} opens in ${rule.window} min → pause ${rule.pause} min")
+            }
+            append("\nCombined · ${rules.total} min today → pause all ${rules.groupPause} min")
+        }
+        val change = if (monk.enabled) "Turn off" else "Turn on"
+        val builder = AlertDialog.Builder(ctx).setTitle("Monk mode")
+            .setMessage(listOf(state, schedule, live,
+                "Nano uses today’s app order and visit times on Home. Only Instagram, YouTube and YouTube Music can be paused. Daily and permanent blocks still apply.").filter { it.isNotEmpty() }.joinToString("\n\n"))
+            .setPositiveButton("Done", null)
+            .setNegativeButton(change) { _, _ ->
+                authorize("$change Monk mode") { monk.configure(!monk.enabled) }
+            }
+        if (windows.isNotEmpty() || rules != null) builder.setNeutralButton("End all") { _, _ ->
+            authorize("Cancel Monk pauses and schedules for 30 minutes?") {
+                monk.clear(true)
+                app.olauncher.management.SharedViewLimit(ctx).reconcile()
+            }
+        } else if (!monk.canExpire && Build.VERSION.SDK_INT >= 31) {
+            builder.setNeutralButton("Alarms") { _, _ ->
+                open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:" + ctx.packageName)))
+            }
+        }
+        dialog = builder.show()
+    }
+
     private fun adaptiveSettings() {
         val pause = AdaptivePause(requireContext())
         val active = pause.active
@@ -1057,7 +1117,12 @@ class TrialHomeFragment : BaseFragment() {
     }
 
     private fun controls() {
-        if (localManaged) action(list,"Adaptive restrictions",21) { adaptiveSettings() }
+        if (localManaged) {
+            val monk = MonkMode(requireContext())
+            action(list, "Monk mode", 21) { monkSettings() }
+            if (!monk.enabled || AdaptivePause(requireContext()).active != null)
+                action(list,"Adaptive restrictions",21) { adaptiveSettings() }
+        }
         action(list, getString(R.string.app_controls), 21) { appControls() }
         action(list, getString(restrictionsLabel), 21) { navigate(Page.INSTALL_RULES) }
         if (localManaged && android.os.Build.VERSION.SDK_INT >= 28) {
@@ -1494,32 +1559,68 @@ class TrialHomeFragment : BaseFragment() {
         }
     }
 
-    private fun analyzeUsage(digest: UsageDigest) {
+    private fun analyzeUsage() {
+        val store = ReflectionStore(requireContext().applicationContext)
         val markdown = ReviewMarkdown(requireContext())
-        val summary = reviewMarkup(digest.summary())
-        val panel = AlertDialog.Builder(requireContext())
-            .setTitle("On this phone")
-            .setMessage(markdown.render(summary))
+        val builder = AlertDialog.Builder(requireContext())
+        val themed = builder.context
+        val content = LinearLayout(themed).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24),dp(12),dp(24),dp(8))
+        }
+        val prose = TextView(themed).apply {
+            textSize = 18f
+            setLineSpacing(dp(4).toFloat(),1f)
+            text = "Preparing today’s reflection…"
+        }
+        val math = TextView(themed).apply { textSize = 15f; alpha = 0.85f }
+        val toggle = android.widget.Button(themed,null,android.R.attr.borderlessButtonStyle).apply {
+            isAllCaps = false
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setOnClickListener {
+                math.visibility = if (math.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                text = if (math.visibility == View.VISIBLE) "Hide time projection" else "Show time projection"
+            }
+        }
+        content.addView(prose)
+        content.addView(toggle)
+        content.addView(math)
+        val scroll = ScrollView(themed).apply { addView(content) }
+        val panel = builder
+            .setTitle("Behavior analysis")
+            .setView(scroll)
             .setPositiveButton("Done", null)
-            .setNeutralButton("Download Nano", null)
+            .setNegativeButton("Monk mode") { _, _ -> monkSettings() }
+            .setNeutralButton("New perspective", null)
             .show()
         dialog = panel
-        val download = panel.getButton(AlertDialog.BUTTON_NEUTRAL)
+        val next = panel.getButton(AlertDialog.BUTTON_NEUTRAL)
         var analysis: kotlinx.coroutines.Job? = null
-        fun runAnalysis(fetch: Boolean) {
-            download.visibility = android.view.View.GONE
-            val progress = if (fetch) "Requesting model download…" else "Checking Gemini Nano…"
-            panel.setMessage(markdown.render("$summary\n\n$progress"))
+        fun runAnalysis(fresh: Boolean, fetch: Boolean) {
+            next.isEnabled = false
+            next.text = if (fetch) "Downloading…" else "Thinking…"
             analysis = viewLifecycleOwner.lifecycleScope.launch {
-                val result = NanoCoach.analyze(digest, fetch)
+                val result = store.read(fresh,fetch)
                 if (!panel.isShowing) return@launch
-                panel.setMessage(markdown.render("$summary\n\n${reviewMarkup(result)}\n\n*Only usage totals and unlock counts are analyzed. No chats or searches.*"))
-                if (NanoCoach.status == "Download available") download.visibility = android.view.View.VISIBLE
+                val text = listOfNotNull(result.item?.summary(),result.message).joinToString("\n\n")
+                prose.text = text
+                math.visibility = View.GONE
+                math.text = markdown.render(result.item?.projection.orEmpty())
+                toggle.visibility = if (math.text.isEmpty()) View.GONE else View.VISIBLE
+                toggle.text = "Show time projection"
+                scroll.scrollTo(0,0)
+                next.text = when {
+                    result.download -> "Download Nano"
+                    result.item == null -> "Try again"
+                    else -> "New perspective"
+                }
+                next.isEnabled = true
+                next.setOnClickListener { runAnalysis(result.item != null,result.download) }
             }
         }
         panel.setOnDismissListener { analysis?.cancel() }
-        download.setOnClickListener { runAnalysis(true) }
-        runAnalysis(false)
+        runAnalysis(false,false)
     }
 
     private fun quietSettings() {
@@ -1601,7 +1702,30 @@ class TrialHomeFragment : BaseFragment() {
         }
     }
 
+    private var pendingStreakApp: LauncherActivityInfo? = null
+    private val streakDecision = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val pending = pendingStreakApp
+        pendingStreakApp = null
+        if (result.resultCode == android.app.Activity.RESULT_OK && pending != null) {
+            val screen = app.olauncher.data.PhoneInactivity(requireContext())
+            if (screen.interactive && !screen.locked) startApp(pending)
+        }
+    }
+
     private fun openApp(app: LauncherActivityInfo) {
+        val ctx = requireContext()
+        if (managed && app.applicationInfo.packageName !in scoreExemptions(ctx)) {
+            val earned = runCatching { focus.warningForLaunch() }.getOrNull()
+            if (earned != null && ctx.getSystemService(android.media.AudioManager::class.java).mode == android.media.AudioManager.MODE_NORMAL) {
+                pendingStreakApp = app
+                streakDecision.launch(StreakActivity.intent(ctx, earned))
+                return
+            }
+        }
+        startApp(app)
+    }
+
+    private fun startApp(app: LauncherActivityInfo) {
         try {
             // A launch can race the install broadcast. Rebuild from the saved rules, never
             // grant a one-off exception to the tapped package.

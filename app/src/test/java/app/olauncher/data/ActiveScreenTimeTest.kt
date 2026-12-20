@@ -14,6 +14,7 @@ class ActiveScreenTimeTest {
                 LOCKED -> Signal.LOCK
                 UNLOCKED -> Signal.UNLOCK
                 STARTUP, SHUTDOWN -> Signal.RESET
+                NONESSENTIAL_USE -> return@forEach
             })
         }
         return stream.finish(end).lastOrNull()?.screenMillis ?: 0L

@@ -11,7 +11,7 @@
     <string name="reality_on">Reality Check · On</string>
     <string name="reality_off">Reality Check · Off</string>
     <string name="reality_access">Reality Check · Set up</string>
-    <string name="reality_info">Every 1–3 minutes in other apps, pause for five seconds. Essentials, NexusNote, WhatsApp and calls are always exempt. Locking resets the timer. Usage stays on this phone.</string>
+    <string name="reality_info">Reality Check pauses other apps for five seconds every 2–3 minutes. Choose Continue twice in a row for 10 minutes without reminders. The cycle then repeats. Essentials, NexusNote, WhatsApp and calls are always exempt. Locking resets the timer. Usage stays on this phone.</string>
     <string name="reality_disable">Turn off</string>
     <string name="reality_enable">Turn on</string>
     <string name="reality_usage">Open Usage Access</string>

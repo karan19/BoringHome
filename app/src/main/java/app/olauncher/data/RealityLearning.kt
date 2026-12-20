@@ -50,6 +50,7 @@ internal object RealityLearning {
             if (off && locked) earned += time - previous
             previous = time
             when (kind) {
+                InactivityKind.NONESSENTIAL_USE -> Unit
                 InactivityKind.SHUTDOWN, InactivityKind.STARTUP -> return null
                 InactivityKind.SCREEN_OFF -> off = true
                 InactivityKind.SCREEN_ON -> off = false

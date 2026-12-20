@@ -13,6 +13,7 @@ class DailyUsageTest {
         stream.event(120, Signal.UNLOCK)
         stream.event(170, Signal.LOCK)
         stream.event(180, Signal.UNLOCK)
+        stream.event(180, Signal.RESUME, "work")
         val days = stream.finish(210)
         assertEquals(99L, days[0].screenMillis)
         assertEquals(1, days[0].unlocks)

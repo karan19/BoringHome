@@ -29,8 +29,9 @@ android {
         applicationId "app.boring.olauncher"
         minSdkVersion 26
         targetSdkVersion 36
-        versionCode 217
-        versionName "v6.11.91-boring-home"
+        buildConfigField "boolean", "PERSONAL_MONK", (providers.gradleProperty("personalMonk").orNull == "true").toString()
+        versionCode 233
+        versionName "v6.12.7-boring-home"
 
         resourceConfigurations += ["en", "ar", "cs", "da", "de", "el", "es-rES", "es-rUS", "fa", "fi", "fr", "iw", "hi", "hr", "hu", "in", "it", "ja", "ko", "nb", "nl", "pl", "pt-rBR", "ro", "ru-rRU", "sv", "th", "tr", "uk", "vi", "zh", "zh-rTW"]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

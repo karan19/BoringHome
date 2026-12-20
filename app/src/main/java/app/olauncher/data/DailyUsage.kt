@@ -61,13 +61,16 @@ internal object UsageHistory {
 
     private val lock = Any()
 
+    fun trackingStart(context: Context, today: Long) =
+        context.getSharedPreferences(STORE, 0).getLong("reset_$today",today).coerceAtLeast(today)
+
     fun restartToday(context: Context, now: Long): Boolean = synchronized(lock) {
         val today = dayStarts(now, 0).first()
         context.getSharedPreferences(STORE, 0).edit().putLong("reset_$today", now)
             .remove(today.toString()).commit()
     }
 
-    fun load(context: Context, now: Long = System.currentTimeMillis()): List<DailyUsage>? = synchronized(lock) {
+    fun load(context: Context, now: Long = System.currentTimeMillis(), includeVisits: Boolean = false): List<DailyUsage>? = synchronized(lock) {
         if (PhoneInactivity(context).access() != TrackingStatus.READY) return null
         val prefs = context.getSharedPreferences(STORE, 0)
         val days = dayStarts(now, 31)
@@ -87,14 +90,12 @@ internal object UsageHistory {
         val checks = starts.dropLast(1).mapNotNull { start ->
             reviews.check(start)?.let { start to it }
         }.toMap()
-        val home = context.getSharedPreferences("boring_trial",0)
-        val slots = HomeFolder.essentialPackages { home.getString(it, null) }
-        val dialer = context.getSystemService(android.telecom.TelecomManager::class.java)?.defaultDialerPackage
-        val stream = UsageTimeline(starts, resets, checks, excludedFromScore(dialer,slots))
+        val stream = UsageTimeline(starts, resets, checks, scoreExemptions(context), includeVisits = includeVisits)
         val manager = context.getSystemService(UsageStatsManager::class.java)
         val events = if (Build.VERSION.SDK_INT >= 35) {
             manager.queryEvents(UsageEventsQuery.Builder(starts.first(), now)
                 .setEventTypes(UsageEvents.Event.ACTIVITY_RESUMED, UsageEvents.Event.ACTIVITY_PAUSED,
+                    UsageEvents.Event.ACTIVITY_STOPPED,
                     UsageEvents.Event.SCREEN_INTERACTIVE, UsageEvents.Event.SCREEN_NON_INTERACTIVE,
                     UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN,
                     UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP).build())
@@ -103,16 +104,7 @@ internal object UsageHistory {
         val e = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
-            val kind = when (e.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> Signal.RESUME
-                UsageEvents.Event.ACTIVITY_PAUSED -> Signal.PAUSE
-                UsageEvents.Event.SCREEN_INTERACTIVE -> Signal.ON
-                UsageEvents.Event.SCREEN_NON_INTERACTIVE -> Signal.OFF
-                UsageEvents.Event.KEYGUARD_SHOWN -> Signal.LOCK
-                UsageEvents.Event.KEYGUARD_HIDDEN -> Signal.UNLOCK
-                UsageEvents.Event.DEVICE_STARTUP, UsageEvents.Event.DEVICE_SHUTDOWN -> Signal.RESET
-                else -> continue
-            }
+            val kind = usageSignal(e.eventType) ?: continue
             stream.event(e.timeStamp, kind, e.packageName ?: OTHER, e.className.orEmpty())
         }
         val fresh = stream.finish(now)

@@ -35,10 +35,17 @@ class RealityActivity : AppCompatActivity() {
     private val history by lazy { RealityHistory(this) }
     private var activeMessage: String? = null
 
+    private val timer get() = (application as app.olauncher.management.BoringApplication).realityTimer
+
     private fun continueUse() {
         if (!ready) return
-        if (getSystemService(AudioManager::class.java).mode == AudioManager.MODE_NORMAL)
-            activeMessage?.let(history::continued)
+        ready = false
+        if (getSystemService(AudioManager::class.java).mode == AudioManager.MODE_NORMAL) {
+            activeMessage?.let {
+                history.continued(it)
+                timer.continued()
+            }
+        }
         activeMessage = null
         finish()
     }
@@ -185,6 +192,7 @@ class RealityActivity : AppCompatActivity() {
 
     override fun onStop() {
         if (!isChangingConfigurations && activeMessage != null) {
+            timer.dismissed()
             val screen = PhoneInactivity(this)
             if (!screen.interactive || screen.locked) rememberLock()
             activeMessage = null

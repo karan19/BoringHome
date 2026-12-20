@@ -81,4 +81,99 @@ class EssentialUseTest {
         assertEquals(110L,combineDays(days).rawMillis)
         assertEquals(1,combineDays(days).rawUnlocks)
     }
+
+    @Test fun timelineIncludesEssentialFirstAppsWithoutChangingScore() {
+        val s = stream()
+        s.event(1, Signal.RESUME, "com.android.systemui")
+        s.event(2, Signal.RESUME, TrialApps.WHATSAPP)
+        s.event(3, Signal.RESUME, "browser")
+        s.event(4, Signal.LOCK)
+        s.event(5, Signal.RESUME, HOME)
+        s.event(6, Signal.UNLOCK)
+        s.event(7, Signal.UNLOCK)
+        s.event(8, Signal.LOCK)
+        s.event(9, Signal.UNLOCK)
+        s.event(10, Signal.RESUME, "maps")
+        val day = s.finish(11).single()
+        assertEquals(listOf(UnlockEvent(0, TrialApps.WHATSAPP, "browser", mapOf("browser" to 1L)), UnlockEvent(6), UnlockEvent(9,"maps")), day.unlockEvents)
+        assertEquals(3, day.rawUnlocks)
+        assertEquals(1, day.unlocks)
+        assertEquals(mapOf("browser" to 1), day.firstAfterUnlock)
+    }
+
+    @Test fun oldInstagramActivityCannotSurfaceWhenHomePausesDuringUpdate() {
+        val s = UsageTimeline(listOf(0L, 100L), excluded=excluded)
+        s.event(1, Signal.RESUME, SharedQuota.PACKAGE, "Login")
+        s.event(2, Signal.RESUME, SharedQuota.PACKAGE, "Main")
+        s.event(3, Signal.PAUSE, SharedQuota.PACKAGE, "Main")
+        s.event(4, Signal.OFF)
+        s.event(101, Signal.ON)
+        s.event(102, Signal.RESUME, HOME)
+        s.event(103, Signal.UNLOCK)
+        s.event(104, Signal.PAUSE, HOME)
+        s.event(105, Signal.RESUME, "android", "FrozenAppActivity")
+        s.event(106, Signal.RESUME, "com.android.settings")
+        val day = s.finish(110).last()
+        assertEquals("com.android.settings", day.unlockEvents.single().firstApp)
+        assertFalse(SharedQuota.PACKAGE in day.foregroundMillis)
+        assertFalse(SharedQuota.PACKAGE in day.firstAfterUnlock)
+    }
+
+    @Test fun resumedBeforeUnlockDoesNotImplyOpenedAfterUnlock() {
+        val s = UsageTimeline(listOf(0L), excluded=excluded)
+        s.event(1, Signal.ON)
+        s.event(2, Signal.RESUME, SharedQuota.PACKAGE)
+        s.event(3, Signal.UNLOCK)
+        s.event(4, Signal.RESUME, HOME)
+        s.event(5, Signal.PAUSE, HOME)
+        s.event(6, Signal.LOCK)
+        assertNull(s.finish(7).single().unlockEvents.single().firstApp)
+    }
+
+    @Test fun timelineStartsFreshAtMidnightAndAfterReset() {
+        val s = UsageTimeline(listOf(0L, 100L), mapOf(100L to 120L), excluded=excluded)
+        s.event(0, Signal.ON)
+        for (at in listOf(1L, 105L, 130L)) {
+            s.event(at, Signal.UNLOCK)
+            s.event(at + 1, Signal.RESUME, "maps")
+            s.event(at + 2, Signal.LOCK)
+        }
+        assertEquals(listOf(UnlockEvent(130,"maps")), s.finish(150).last().unlockEvents)
+    }
+
+    @Test fun sessionTimesGroupReturnVisitsAndSeparateUnlocks() {
+        val s = stream()
+        s.event(minute, Signal.RESUME, "browser")
+        s.event(3*minute, Signal.RESUME, "maps")
+        s.event(4*minute, Signal.RESUME, "video")
+        s.event(5*minute, Signal.RESUME, "browser")
+        s.event(6*minute, Signal.OFF)
+        s.event(6*minute, Signal.LOCK)
+        s.event(9*minute, Signal.ON)
+        s.event(9*minute, Signal.UNLOCK)
+        s.event(9*minute, Signal.RESUME, "browser")
+        val today = s.finish(9*minute + 12_000)
+        val day = today.single()
+        assertEquals(2, day.unlocks)
+        assertEquals(mapOf("browser" to 3*minute, "video" to minute), day.unlockEvents.first().appMillis)
+        assertEquals(mapOf("browser" to 12_000L), day.unlockEvents.last().appMillis)
+        assertEquals(3*minute + 12_000, day.foregroundMillis["browser"])
+        assertEquals(minute, day.foregroundMillis["maps"])
+        assertEquals("<1 min", timelineMinutes(12_000))
+        assertEquals("1 min", timelineMinutes(minute))
+        assertEquals("75 min", timelineMinutes(75*minute))
+    }
+
+    @Test fun yesterdayDoesNotLeakIntoToday() {
+        val s = UsageTimeline(listOf(0L, 100L), excluded=excluded)
+        s.event(0, Signal.ON)
+        s.event(0, Signal.UNLOCK)
+        s.event(1, Signal.RESUME, "browser")
+        s.event(90, Signal.LOCK)
+        s.event(110, Signal.UNLOCK)
+        s.event(111, Signal.RESUME, "browser")
+        val day = s.finish(120).last()
+        assertEquals(9L, day.foregroundMillis["browser"])
+        assertEquals(9L, day.unlockEvents.single().appMillis["browser"])
+    }
 }

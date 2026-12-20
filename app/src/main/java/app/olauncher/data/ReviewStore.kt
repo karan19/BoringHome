@@ -3,6 +3,7 @@ package app.olauncher.data
 import android.app.KeyguardManager
 import android.content.Context
 import app.olauncher.management.AdaptivePause
+import app.olauncher.management.MonkMode
 import android.os.PowerManager
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -27,6 +28,7 @@ internal class ReviewStore(private val context: Context) {
         if (!text.startsWith(plan.tip) || text != read() || !canStartCheck(visible(),
                 prefs.contains("seen_$day"),now,SharedQuota.midnight(),rule.minutes)) return
         if (!prefs.edit().putLong("seen_$day",now).commit()) return
+        if (MonkMode(context).enabled) return
         val app = PauseApp.lookup(prefs.getString("pause_$day",null)) ?: return
         val length = prefs.getInt("minutes_$day",0)
         val started = length in 1..rule.minutes && AdaptivePause(context).start(app,length,now)
@@ -61,13 +63,14 @@ internal class ReviewStore(private val context: Context) {
         val check = check(day)
         val app = PauseApp.lookup(prefs.getString("pause_$day",null))
         val adaptive = AdaptivePause(context)
+        val monk = MonkMode(context).enabled
         val format = android.text.format.DateFormat.getTimeFormat(context)
         fun time(t: Long) = format.format(java.util.Date(t))
         val status = buildString {
             if (check == null) {
                 if (System.currentTimeMillis() + rule.minutes * 60000L > SharedQuota.midnight())
                     append("Too late to finish today · no check or pause")
-                else if (app != null && adaptive.enabled) append("${app.label} · ${prefs.getInt("minutes_$day",0)} min pause")
+                else if (app != null && adaptive.enabled && !monk) append("${app.label} · ${prefs.getInt("minutes_$day",0)} min pause")
             } else {
                 if (app != null) {
                     append(when {
@@ -77,7 +80,7 @@ internal class ReviewStore(private val context: Context) {
                     })
                     append("\n")
                 }
-                else append("Advice only · No app paused\n")
+                else append(if (monk) "Monk mode manages pauses separately\n" else "Advice only · No app paused\n")
                 val state = if (System.currentTimeMillis() < check.end) "Check running" else "Check finished"
                 append("$state · ${time(check.start)} – ${time(check.end)}")
             }
@@ -196,7 +199,7 @@ internal class ReviewStore(private val context: Context) {
             }
             // Publish one stable action. Returning to Home cannot restart its measurement window.
             try {
-                val suggestion = NanoCoach.daily(review,AdaptivePause(context).let { it.enabled && it.canExpire })
+                val suggestion = NanoCoach.daily(review,!MonkMode(context).enabled && AdaptivePause(context).let { it.enabled && it.canExpire })
                 currentCoroutineContext().ensureActive()
                 if (today() != day) return
                 if (suggestion != null) {

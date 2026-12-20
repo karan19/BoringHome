@@ -1,4 +1,8 @@
 <resources>
+    <plurals name="streak_completed">
+        <item quantity="one">%1$d streak complete</item>
+        <item quantity="other">%1$d streaks complete</item>
+    </plurals>
     <plurals name="streak_remaining">
         <item quantity="one">%1$d square left</item>
         <item quantity="other">%1$d squares left</item>

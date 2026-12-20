@@ -5,8 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import app.olauncher.R
-import app.olauncher.data.BreakRead
-import app.olauncher.data.BreakReads
 import app.olauncher.data.FocusGrid
 import app.olauncher.data.FocusSession
 import app.olauncher.data.FocusStore
@@ -16,8 +14,6 @@ import kotlin.math.min
 /** Renders confirmed locked minutes on the system lock wallpaper. */
 internal class FocusArtwork(context: Context) {
     private val res = context.resources
-    private val app = context.applicationContext
-    private var reads = emptyList<BreakRead>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     var grid = FocusGrid(0)
     private val colors = intArrayOf(Color.LTGRAY, Color.WHITE, 0xFFBCFFBC.toInt(), 0xFF66FF66.toInt(), 0xFF00FF00.toInt())
@@ -37,49 +33,15 @@ internal class FocusArtwork(context: Context) {
 
     fun showSession(session: FocusSession) {
         grid = session.grid
-        reads = if (session.earnedMillis >= FocusSession.BLOCK_MILLIS)
-            BreakReads.cards(app, session.gridSeed, session.earnedMillis) else emptyList()
-    }
-
-    fun markDisplayed() {
-        if (caption.isEmpty()) reads.lastOrNull()?.let { BreakReads.displayed(app, it) }
-    }
-
-    private fun drawRead(canvas: Canvas, width: Int, top: Float, end: Float) {
-        val card = reads.lastOrNull() ?: return
-        val band = end - top
-        val center = width / 2f
-        paint.style = Paint.Style.FILL
-        paint.textAlign = Paint.Align.CENTER
-        paint.color = Color.LTGRAY
-        paint.textSize = min(width * .029f, band * .18f)
-        val prefix = if (reads.size > 1) "${reads.size} streaks  ·  " else ""
-        canvas.drawText(prefix + card.credit(), center, top + band * .18f, paint)
-        val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = min(width * .036f, band * .23f)
-        }
-        val layout = android.text.StaticLayout.Builder.obtain(card.title, 0, card.title.length,
-            textPaint, (width * .91f).toInt()).setIncludePad(false)
-            .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER)
-            .setMaxLines(3).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
-        canvas.save()
-        canvas.translate(center - layout.width / 2f, top + band * .25f)
-        canvas.scale(1f, min(1f, band * .75f / layout.height))
-        layout.draw(canvas)
-        canvas.restore()
     }
 
     fun draw(canvas: Canvas, width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
         // Keep the grid and any status caption above the fingerprint prompt.
         val top = height * .255f
-        val bottom = top + height * (if (reads.isEmpty()) .40f else .355f)
+        val bottom = top + height * .40f
         drawGrid(canvas, width, top, bottom, grid)
-        if (caption.isEmpty()) {
-            drawRead(canvas, width, bottom + height * .008f, height * .708f)
-            return
-        }
+        if (caption.isEmpty()) return
         paint.color = Color.LTGRAY
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 17f, res.displayMetrics)

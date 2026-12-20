@@ -109,6 +109,7 @@ internal class SharedViewLimit(private val context: Context) {
     }
 
     fun mustSuspend(pkg: String): Boolean {
+        if (MonkMode(context).blocks(pkg)) return true
         if (AdaptivePause(context).active?.pkg == pkg) return true
         if (pkg == MusicQuota.PACKAGE) return musicEnabled() && (!MusicCounterService.connected || musicBlocked())
         if (pkg == YOUTUBE && videoEnabled() &&
@@ -176,6 +177,7 @@ internal class SharedViewLimit(private val context: Context) {
 
     fun reconcile() {
         if (!policy.isDeviceOwnerApp(context.packageName)) return
+        MonkMode(context).refresh()
         AdaptivePause(context).refresh()
         val instagramOk = applyRule(PACKAGE, "daily")
         val youtubeOk = applyRule(YOUTUBE, "youtube_off")
@@ -193,7 +195,11 @@ internal class SharedViewLimit(private val context: Context) {
         val owned = prefs.getBoolean(key, false)
         if (mustSuspend(pkg)) {
             if (!owned && !prefs.edit().putBoolean(key, true).commit()) return false
-            return suspendApp(pkg, true)
+            val success = suspendApp(pkg, true)
+            if (success && runCatching { policy.isPackageSuspended(admin,pkg) }.getOrDefault(false)) {
+                MonkMode(context).confirmed(pkg)
+            }
+            return success
         }
         if (!owned) return true
         if (pkg !in ManagedLease(context).tracked() && !suspendApp(pkg, false)) return false
@@ -227,6 +233,7 @@ internal class SharedViewLimit(private val context: Context) {
     }
 
     fun release() {
+        MonkMode(context).clear()
         AdaptivePause(context).clear()
         alarms.cancel(alarm)
         if (prefs.getBoolean("daily", false)) check(suspendApp(PACKAGE, false))

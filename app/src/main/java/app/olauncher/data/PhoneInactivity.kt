@@ -12,7 +12,25 @@ import android.os.Process
 
 enum class TrackingStatus { READY, NEEDS_PERMISSION, UNSUPPORTED, UNAVAILABLE }
 
-/** Reads only screen/keyguard events. No app names, message contents, or network transmission. */
+internal fun scoreExemptions(context: Context): Set<String> {
+    val home = context.getSharedPreferences("boring_trial", 0)
+    val slots = HomeFolder.essentialPackages { home.getString(it, null) }
+    val dialer = context.getSystemService(android.telecom.TelecomManager::class.java)?.defaultDialerPackage
+    return excludedFromScore(dialer, slots) + context.packageName
+}
+
+internal fun usageSignal(type: Int): Signal? = when (type) {
+    UsageEvents.Event.ACTIVITY_RESUMED -> Signal.RESUME
+    UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> Signal.PAUSE
+    UsageEvents.Event.SCREEN_INTERACTIVE -> Signal.ON
+    UsageEvents.Event.SCREEN_NON_INTERACTIVE -> Signal.OFF
+    UsageEvents.Event.KEYGUARD_SHOWN -> Signal.LOCK
+    UsageEvents.Event.KEYGUARD_HIDDEN -> Signal.UNLOCK
+    UsageEvents.Event.DEVICE_STARTUP, UsageEvents.Event.DEVICE_SHUTDOWN -> Signal.RESET
+    else -> null
+}
+
+/** Only streak reconciliation needs app transitions. Return no package names to callers. */
 class PhoneInactivity(private val context: Context) {
     val interactive get() = context.getSystemService(PowerManager::class.java).isInteractive
     val locked get() = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
@@ -27,35 +45,27 @@ class PhoneInactivity(private val context: Context) {
         return if (mode == AppOpsManager.MODE_ALLOWED) TrackingStatus.READY else TrackingStatus.NEEDS_PERMISSION
     }
 
-    fun events(start: Long, end: Long): List<InactivityEvent>? {
+    fun events(start: Long, end: Long, focus: FocusSession? = null): List<InactivityEvent>? {
         if (access() != TrackingStatus.READY || end < start) return null
         return try {
             val manager = context.getSystemService(UsageStatsManager::class.java)
+            val screenTypes = intArrayOf(UsageEvents.Event.SCREEN_INTERACTIVE,
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.KEYGUARD_SHOWN,
+                UsageEvents.Event.KEYGUARD_HIDDEN, UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP)
+            val types = if (focus == null) screenTypes else screenTypes + intArrayOf(
+                UsageEvents.Event.ACTIVITY_RESUMED, UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED)
             val history = if (Build.VERSION.SDK_INT >= 35)
-                manager.queryEvents(UsageEventsQuery.Builder(start, end).setEventTypes(
-                    UsageEvents.Event.SCREEN_INTERACTIVE, UsageEvents.Event.SCREEN_NON_INTERACTIVE,
-                    UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN,
-                    UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP).build())
-            else {
-                @Suppress("DEPRECATION")
-                manager.queryEvents(start, end)
-            } ?: return null
-            val out = ArrayList<InactivityEvent>()
+                manager.queryEvents(UsageEventsQuery.Builder(start, end).setEventTypes(*types).build())
+            else manager.queryEvents(start, end)
+            if (history == null) return null
+            val replay = FocusReplay(start, focus, if (focus != null) scoreExemptions(context) else emptySet())
             val event = UsageEvents.Event()
             while (history.hasNextEvent()) {
                 history.getNextEvent(event)
-                val kind = when (event.eventType) {
-                    UsageEvents.Event.SCREEN_INTERACTIVE -> InactivityKind.SCREEN_ON
-                    UsageEvents.Event.SCREEN_NON_INTERACTIVE -> InactivityKind.SCREEN_OFF
-                    UsageEvents.Event.KEYGUARD_SHOWN -> InactivityKind.LOCKED
-                    UsageEvents.Event.KEYGUARD_HIDDEN -> InactivityKind.UNLOCKED
-                    UsageEvents.Event.DEVICE_SHUTDOWN -> InactivityKind.SHUTDOWN
-                    UsageEvents.Event.DEVICE_STARTUP -> InactivityKind.STARTUP
-                    else -> null
-                }
-                if (kind != null) out.add(InactivityEvent(event.timeStamp, kind))
+                val signal = usageSignal(event.eventType) ?: continue
+                replay.event(event.timeStamp, signal, event.packageName ?: OTHER, event.className.orEmpty())
             }
-            out
+            replay.finish(end)
         } catch (_: Exception) { null }
     }
 }

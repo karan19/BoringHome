@@ -22,24 +22,24 @@ class FocusSessionTest {
         assertEquals(0L, start().replay(60_000, event(100, SCREEN_OFF), event(50_000, SCREEN_ON)).earnedMillis)
         assertEquals(0L, start().replay(60_000, event(100, LOCKED), event(50_000, UNLOCKED)).earnedMillis)
     }
-    @Test fun lockScreenGlancesPreserveMinutesAndUnlockStartsFresh() {
+    @Test fun glancesAndHomePreserveMinutesAndNonessentialUseStartsFresh() {
         val first = start().replay(70_000, event(1000, SCREEN_OFF), event(2000, LOCKED),
             event(62_000, SCREEN_ON), locked=true)
         assertEquals(1, first.filledSquares)
         val glanced = first.replay(151_000, event(90_000, SCREEN_OFF), event(150_000, SCREEN_ON), locked=true)
         assertEquals(2, glanced.filledSquares)
         val unlocked = glanced.replay(155_000, event(154_000, UNLOCKED))
-        assertEquals(0L, unlocked.earnedMillis)
-        val relocked = unlocked.replay(221_000, event(159_000, LOCKED), event(160_000, SCREEN_OFF),
+        assertEquals(120_000L, unlocked.earnedMillis)
+        val relocked = unlocked.replay(221_000, event(157_000, NONESSENTIAL_USE), event(159_000, LOCKED), event(160_000, SCREEN_OFF),
             event(220_000, SCREEN_ON), locked=true)
         assertEquals(1, relocked.filledSquares)
     }
-    @Test fun unlockWhileLauncherIsClosedResetsEvenIfAlreadyRelockedWhenRead() {
+    @Test fun nonessentialUseWhileLauncherIsClosedResetsEvenIfAlreadyRelockedWhenRead() {
         val old = start().copy(earnedMillis=1_800_000, locked=true)
-        val next = old.replay(90_000, event(1000, UNLOCKED), event(2000, SCREEN_OFF),
+        val next = old.replay(90_000, event(1000, UNLOCKED), event(1500, NONESSENTIAL_USE), event(2000, SCREEN_OFF),
             event(3000, LOCKED), event(63_000, SCREEN_ON), locked=true)
         assertEquals(60_000L, next.earnedMillis)
-        assertEquals(0L, next.replay(95_000).earnedMillis)
+        assertEquals(60_000L, next.replay(95_000).earnedMillis)
     }
     @Test fun openTailIsNotExtrapolatedAndReplayDoesNotDoubleCount() {
         val off = start().replay(30_000, event(1000, SCREEN_OFF), event(2000, LOCKED), on=false, locked=true)
@@ -105,16 +105,15 @@ class FocusSessionTest {
         assertEquals(50, extra.filledSquares)
     }
 
-    @Test fun warningFollowsEachBlockAndOnlyAppearsOnUnlock() {
+    @Test fun launchWarningUsesRemainderAndOnlyAppliesWhileUnlocked() {
         for (minutes in listOf(0, 1, 2, 3, 4, 5, 29, 30, 31, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 60, 99, 100, 89, 90, 180, 184)) {
             val earned = minutes * 60_000L
             val awake = start().replay(earned+2000, event(1000, SCREEN_OFF), event(1000, LOCKED),
                 event(earned+1000, SCREEN_ON), locked=true)
-            assertNull(awake.warningAt(base+earned+2000))
+            assertNull(awake.warningForLaunch())
             val open = awake.replay(earned+3000, event(earned+2500, UNLOCKED))
-            assertEquals(if (minutes >= 3) earned else null, open.warningAt(base+earned+3000))
-            assertEquals(0, open.filledSquares)
-            assertNull(open.warningAt(base+earned+10_000))
+            assertEquals(if (minutes % 50 >= 3) earned else null, open.warningForLaunch())
+            assertEquals(awake.filledSquares, open.filledSquares)
         }
     }
 
@@ -137,39 +136,38 @@ class FocusSessionTest {
 
     @Test fun graceEndsAtThreeFullMinutes() {
         fun unlocked(ms: Long) = start().copy(earnedMillis=ms, locked=true)
-            .replay(1000, event(500, UNLOCKED)).warningAt(base+1000)
+            .replay(1000, event(500, UNLOCKED)).warningForLaunch()
         assertNull(unlocked(179_999))
         assertEquals(180_000L, unlocked(180_000))
     }
 
-    @Test fun repeatedQuickReopensDoNotCombineIntoAWarning() {
+    @Test fun repeatedEssentialVisitsPreserveEarnedMinutes() {
         var current = start()
         for (offset in listOf(0L, 130_000L, 260_000L)) {
             current = current.replay(offset+122_000, event(offset+1000, LOCKED),
                 event(offset+1000, SCREEN_OFF), event(offset+121_000, SCREEN_ON),
                 event(offset+122_000, UNLOCKED))
-            assertNull(current.warningAt(base+offset+122_000))
-            assertEquals(0L, current.earnedMillis)
+            assertEquals((offset / 130_000L + 1) * 120_000L, current.earnedMillis)
         }
     }
 
     @Test fun relockingFromWarningKeepsTimeButDoesNotCountTimeReadingIt() {
         val earned = 42 * 60_000L + 20_000L
         val open = start().copy(earnedMillis=earned, locked=true).replay(1000, event(500, UNLOCKED))
-        val saved = open.warningAt(base+1000)!!
+        val saved = open.warningForLaunch()!!
         val kept = FocusSession(earnedMillis=saved).resume(base+30_000,31_000,2,false,true)
         val next = kept.replay(71_000, event(70_000,SCREEN_ON),event(71_000,UNLOCKED))
-        assertEquals(43 * 60_000L, next.warningAt(base+71_000))
-        assertNull(open.copy(interruptedMillis=0).replay(1500,event(500,UNLOCKED)).warningAt(base+1500))
+        assertEquals(43 * 60_000L, next.warningForLaunch())
+        assertNull(open.replay(1500,event(1100,NONESSENTIAL_USE)).warningForLaunch())
     }
 
-    @Test fun fastUnlockAndCompletedStreakDoNotProduceStaleWarnings() {
+    @Test fun fastUnlockKeepsProgressUntilConfirmedUse() {
         val old = start().copy(earnedMillis=35*60_000L, locked=true)
         val open = old.replay(1000)
-        assertEquals(old.earnedMillis, open.warningAt(base+1000))
+        assertEquals(old.earnedMillis, open.warningForLaunch())
         val relocked = open.replay(1500,event(1300,LOCKED),locked=true)
-        assertNull(relocked.replay(2000,event(1700,UNLOCKED)).warningAt(base+2000))
-        assertNull(old.replay(1000,available=false).warningAt(base+1000))
+        assertEquals(old.earnedMillis, relocked.replay(2000,event(1700,UNLOCKED)).warningForLaunch())
+        assertNull(old.replay(1000,available=false).warningForLaunch())
     }
 
 }

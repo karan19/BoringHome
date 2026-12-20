@@ -18,24 +18,14 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
-import app.olauncher.data.BreakRead
-import app.olauncher.data.BreakReads
-import app.olauncher.data.NanoCoach
 import app.olauncher.R
 import app.olauncher.data.FocusGrid
 import app.olauncher.data.FocusSession
-import app.olauncher.data.FocusStore
 import app.olauncher.data.PhoneInactivity
 
-/** A short-lived decision after authentication, above whichever app was open. */
+/** A decision before launching a nonessential app. No app runs until Continue. */
 class StreakActivity : AppCompatActivity() {
     private val earned by lazy { intent.getLongExtra(EARNED, 0) }
-    private val seed by lazy { intent.getLongExtra("grid_seed", 0L) }
     private var decided = false
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = keepIfOff()
@@ -44,13 +34,12 @@ class StreakActivity : AppCompatActivity() {
     private fun keepIfOff() {
         if (decided || PhoneInactivity(this).interactive) return
         decided = true
-        FocusStore(this).keepOnScreenOff(earned, seed)
         finish()
     }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val remaining = FocusGrid(earned, seed).remainingSquares
+        val remaining = FocusGrid(earned).remainingSquares
         val phone = PhoneInactivity(this)
         val passes = earned / FocusSession.BLOCK_MILLIS
         if ((passes == 0L && !FocusSession.shouldWarn(earned)) || phone.locked || !phone.interactive ||
@@ -71,45 +60,12 @@ class StreakActivity : AppCompatActivity() {
             setTextColor(color)
             panel.addView(this, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         }
-        label(resources.getQuantityString(R.plurals.streak_remaining, remaining, remaining),
-            14f, Color.LTGRAY)
-        val cards = BreakReads.cards(this, seed, earned)
-        val visibleCards = Channel<Pair<TextView, BreakRead>>(Channel.UNLIMITED)
-        val pending = mutableMapOf<TextView, Pair<TextView, BreakRead>>()
-        for (index in cards.indices.reversed()) {
-            val card = cards[index]
-            val prefix = if (passes > 1) "${index + 1}  ·  " else ""
-            label(prefix + card.credit(), 14f, Color.LTGRAY)
-            val title = label(card.title, 18f, Color.WHITE)
-            if (!card.news && card.detail.isNotBlank()) {
-                val detail = label(card.detail, 16f, Color.LTGRAY)
-                pending[title] = detail to card
-            } else if (card.detail.isNotBlank()) {
-                val detail = label(card.detail.take(190).let {
-                    if (it.length < card.detail.length) it.substringBeforeLast(' ') + "…" else it
-                }, 15f, Color.LTGRAY)
-                pending[title] = detail to card
-            }
-        }
-        val rect = android.graphics.Rect()
-        panel.viewTreeObserver.addOnPreDrawListener {
-            val iterator = pending.iterator()
-            while (iterator.hasNext()) {
-                val (title, item) = iterator.next()
-                if (title.getGlobalVisibleRect(rect) && rect.height() >= title.height && title.height > 0) {
-                    BreakReads.displayed(this, item.second)
-                    if (item.second.news) visibleCards.trySend(item)
-                    iterator.remove()
-                }
-            }
-            true
-        }
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                for ((view, card) in visibleCards) {
-                    NanoCoach.brief(card)?.let { view.text = "Gemini Nano · $it" }
-                }
-            }
+        if (remaining == 0) {
+            label(resources.getQuantityString(R.plurals.streak_completed, passes.toInt(), passes.toInt()),
+                24f, Color.WHITE)
+        } else {
+            label(resources.getQuantityString(R.plurals.streak_remaining, remaining, remaining),
+                24f, Color.WHITE)
         }
         val screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -146,10 +102,10 @@ class StreakActivity : AppCompatActivity() {
         }
         option(R.string.reality_continue, false) {
             decided = true
+            setResult(RESULT_OK)
             finish()
         }
         setContentView(screen)
-        app.olauncher.data.NanoInsights.prepareWhileVisible(this, this)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = Unit
         })
@@ -172,12 +128,7 @@ class StreakActivity : AppCompatActivity() {
 
     companion object {
         private const val EARNED = "earned"
-        fun show(context: Context, millis: Long) {
-            val prompt = Intent(context, StreakActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY)
-                .putExtra(EARNED, millis)
-                .putExtra("grid_seed", FocusStore(context).gridSeed)
-            context.startActivity(prompt)
-        }
+        fun intent(context: Context, millis: Long) =
+            Intent(context, StreakActivity::class.java).putExtra(EARNED, millis)
     }
 }

@@ -82,8 +82,7 @@ class FocusWallpaper : WallpaperService() {
                     if (!isPreview) handler.postDelayed(checkUnlock, 350)
                 }
             } finally { surfaceHolder.unlockCanvasAndPost(canvas) }
-            if (!isPreview && keyguard.isKeyguardLocked &&
-                getSystemService(android.os.PowerManager::class.java).isInteractive) artwork.markDisplayed()
+
         }
 
         override fun onDestroy() {

@@ -23,9 +23,8 @@ class FocusStore(private val context: Context) {
         val previousMinutes = prefs.getInt("break_minutes", 60)
         return FocusSession(
             gridSeed = gridSeed,
+            blockStart = prefs.getLong("block_start",0L).takeIf { it > 0 },
             earnedMillis = FocusSession.migrateProgress(prefs.getLong("earned", 0), previousMinutes),
-            interruptedMillis = FocusSession.migrateProgress(prefs.getLong("interrupted", 0), previousMinutes),
-            unlockWall = prefs.getLong("unlock_wall", 0),
             cursorWall = prefs.getLong("cursor", 0),
             interactive = flag("interactive"), locked = flag("locked"),
             checkedWall = prefs.getLong("checked_wall", 0), checkedElapsed = prefs.getLong("checked_elapsed", 0),
@@ -51,13 +50,13 @@ class FocusStore(private val context: Context) {
         if (status == TrackingStatus.READY && elapsed < readyAfterElapsed) return old
         var events = emptyList<InactivityEvent>()
         if (status == TrackingStatus.READY && old.canReplay(wall, elapsed, currentBoot)) {
-            val history = phone.events(old.cursorWall, wall)
+            val history = phone.events(old.cursorWall, wall, old)
             if (history == null) status = TrackingStatus.UNAVAILABLE else events = history
         }
-        val completions = mutableSetOf<Long>()
-        old.newlyQualifiedAt(prefs.getInt("break_minutes", 60))?.let { completions.add(it) }
-        val updated = old.reconcile(events, wall, elapsed, currentBoot, status == TrackingStatus.READY,
-            phone.interactive, phone.locked) { completions.add(it) }
+        val completions = mutableMapOf<Long,Long?>()
+        old.newlyQualifiedAt(prefs.getInt("break_minutes", 60))?.let { completions[it] = null }
+        val updated = old.reconcileRanges(events, wall, elapsed, currentBoot, status == TrackingStatus.READY,
+            phone.interactive, phone.locked) { start, end -> completions[end] = start }
         if (updated != old || completions.isNotEmpty()) save(updated, completions = completions)
         return updated
     }
@@ -68,30 +67,45 @@ class FocusStore(private val context: Context) {
     internal fun restartToday(now: Long) {
         val start = dayStarts(now, 0).first()
         val previous = completionTimes().filter { it < start }.mapTo(mutableSetOf()) { it.toString() }
-        check(prefs.edit().putStringSet("completed_breaks", previous).commit())
+        val edit = prefs.edit().putStringSet("completed_breaks", previous)
+        completionTimes().filter { it >= start }.forEach { edit.remove("range_$it") }
+        check(edit.commit())
         val fresh = FocusSession()
         save(if (monitoringEnabled && phone.access() == TrackingStatus.READY)
             fresh.resume(now, SystemClock.elapsedRealtime(), boot, phone.interactive, phone.locked)
             else fresh)
     }
 
-    internal fun savedBreaks() = completionTimes()
+    // Called on IO. Older versions only saved ends. Never present reconstructed starts as exact.
+    internal fun todayRanges(now: Long): List<StreakRange> {
+        val ends = todayCompletions(completionTimes(), now).sorted()
+        val missing = ends.filterNot { prefs.contains("range_$it") }
+        val events = if (missing.isEmpty()) emptyList() else
+            phone.events(dayStarts(now,1).last(),now).orEmpty()
+        return ends.map { end ->
+            val exact = prefs.getLong("range_$end",0L).takeIf { it in 1 until end }
+            val start = exact ?: estimateStart(events,end)
+            StreakRange(start,end,exact == null && start != null)
+        }
+    }
 
     fun completedToday(): Int = todayCompletions(completionTimes(), System.currentTimeMillis()).size
 
     private fun save(value: FocusSession, enabled: Boolean = monitoringEnabled,
-                     completions: Set<Long> = emptySet()): FocusSession {
+                     completions: Map<Long,Long?> = emptyMap()): FocusSession {
         fun encode(flag: Boolean?) = when (flag) { true -> 1; false -> 0; null -> -1 }
         // Commit the cursor and credit together so replay after a restart is idempotent.
         val editor = prefs.edit().putInt("break_minutes", FocusSession.GRID_MINUTES)
         if (completions.isNotEmpty()) {
-            val today = (completionTimes() + completions).filter { it >= value.checkedWall - 32L * 86400000 }
+            val cutoff = value.checkedWall - 32L * 86400000
+            val today = (completionTimes() + completions.keys).filter { it >= cutoff }
+            completionTimes().filter { it < cutoff }.forEach { editor.remove("range_$it") }
+            completions.forEach { (end,start) -> if (start != null) editor.putLong("range_$end",start) }
             editor.putStringSet("completed_breaks", today.mapTo(mutableSetOf()) { it.toString() })
         }
         check(editor.putInt("schema", 5).putBoolean("monitoring_enabled", enabled).remove("target").remove("completion")
-            .putLong("grid_seed", value.gridSeed)
+            .putLong("grid_seed", value.gridSeed).putLong("block_start",value.blockStart ?: 0L)
             .putLong("earned", value.earnedMillis).putLong("cursor", value.cursorWall)
-            .putLong("interrupted", value.interruptedMillis).putLong("unlock_wall", value.unlockWall)
             .putInt("interactive", encode(value.interactive)).putInt("locked", encode(value.locked))
             .putLong("checked_wall", value.checkedWall).putLong("checked_elapsed", value.checkedElapsed)
             .putInt("boot", value.bootCount).putBoolean("available", value.trackingAvailable)
@@ -100,27 +114,10 @@ class FocusStore(private val context: Context) {
         return value
     }
 
-    /** Home and the wallpaper can reconcile the same unlock before USER_PRESENT. */
-    fun takeWarning(): Long? {
+    internal fun warningForLaunch(): Long? {
         if (!monitoringEnabled || phone.locked || !phone.interactive) return null
-        val session = current()
-        val earned = session.warningAt(System.currentTimeMillis()) ?: return null
-        // The first unlock after a completion includes its reads even at exactly 50:00.
-        // Further quick reopens after Keep streak retain the normal grace period.
-        val passes = earned / FocusSession.BLOCK_MILLIS
-        val shown = prefs.getLong("reads_seed", -1) == session.gridSeed &&
-            prefs.getLong("reads_passes", 0) >= passes
-        save(session.copy(interruptedMillis = 0))
-        if (shown && !FocusSession.shouldWarn(earned)) return null
-        prefs.edit().putLong("reads_seed", session.gridSeed).putLong("reads_passes", passes).apply()
-        return earned
-    }
-
-    fun keepOnScreenOff(earned: Long, seed: Long) {
-        if (!monitoringEnabled || phone.interactive || phone.access() != TrackingStatus.READY) return
-        // The time spent reading the warning earns no credit.
-        save(FocusSession(earnedMillis = earned, gridSeed = seed).resume(
-            System.currentTimeMillis(), SystemClock.elapsedRealtime(), boot, false, phone.locked))
+        readyAfterElapsed = 0
+        return current().warningForLaunch()
     }
 
     fun setMonitoring(enabled: Boolean) {

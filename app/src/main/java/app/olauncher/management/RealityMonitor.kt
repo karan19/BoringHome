@@ -119,16 +119,17 @@ internal class RealityMonitor(private val context: Context) : BroadcastReceiver(
             while (events.hasNextEvent()) {
                 events.getNextEvent(event)
                 val signal = usageSignal(event.eventType) ?: continue
+                val source = app.olauncher.data.WebsitePolicy.usagePackage(event.packageName,event.className,context.packageName)
                 // Only commit settled events once. Newer events can veto a stale foreground match.
                 if (event.timeStamp < settled) {
-                    current.event(event.timeStamp,signal,event.packageName.orEmpty(),event.className.orEmpty())
+                    current.event(event.timeStamp,signal,source.orEmpty(),event.className.orEmpty())
                 }
                 when (event.eventType) {
                     UsageEvents.Event.ACTIVITY_RESUMED -> {
-                        pkg = event.packageName
+                        pkg = source
                         foregroundClass = event.className
                     }
-                    UsageEvents.Event.ACTIVITY_PAUSED -> if (pkg == event.packageName && foregroundClass == event.className) pkg = null
+                    UsageEvents.Event.ACTIVITY_PAUSED -> if (pkg == source && foregroundClass == event.className) pkg = null
                     UsageEvents.Event.SCREEN_NON_INTERACTIVE, UsageEvents.Event.KEYGUARD_SHOWN -> pkg = null
                 }
             }

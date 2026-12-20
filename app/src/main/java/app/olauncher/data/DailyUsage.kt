@@ -105,7 +105,7 @@ internal object UsageHistory {
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
             val kind = usageSignal(e.eventType) ?: continue
-            stream.event(e.timeStamp, kind, e.packageName ?: OTHER, e.className.orEmpty())
+            stream.event(e.timeStamp, kind, WebsitePolicy.usagePackage(e.packageName, e.className, context.packageName) ?: OTHER, e.className.orEmpty())
         }
         val fresh = stream.finish(now)
         if (depth > 1) {

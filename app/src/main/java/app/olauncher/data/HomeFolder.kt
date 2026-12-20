@@ -44,7 +44,7 @@ internal data class HomeFolder(val packages: List<String>, val customName: Strin
         }
 
         fun members(raw: String?): List<String> = decode(raw)?.packages
-            ?: listOfNotNull(raw?.takeUnless { it.startsWith("folder:") || it.isBlank() })
+            ?: listOfNotNull(raw?.takeUnless { it.contains(':') || it.isBlank() })
 
         fun essentialPackages(get: (String) -> String?) =
             (0 until TrialApps.ESSENTIAL_SLOTS).flatMap { members(get("slot_essential_$it")) }.toSet()

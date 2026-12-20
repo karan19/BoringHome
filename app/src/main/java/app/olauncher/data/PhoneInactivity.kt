@@ -63,7 +63,7 @@ class PhoneInactivity(private val context: Context) {
             while (history.hasNextEvent()) {
                 history.getNextEvent(event)
                 val signal = usageSignal(event.eventType) ?: continue
-                replay.event(event.timeStamp, signal, event.packageName ?: OTHER, event.className.orEmpty())
+                replay.event(event.timeStamp, signal, WebsitePolicy.usagePackage(event.packageName, event.className, context.packageName) ?: OTHER, event.className.orEmpty())
             }
             replay.finish(end)
         } catch (_: Exception) { null }

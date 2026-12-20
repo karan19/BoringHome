@@ -54,6 +54,7 @@ import app.olauncher.data.SharedQuota
 import app.olauncher.R
 import app.olauncher.data.PlayStorePackage
 import app.olauncher.data.HomeFolder
+import app.olauncher.data.HomeWebsite
 import app.olauncher.data.TrialApps
 import app.olauncher.data.FocusSession
 import app.olauncher.data.FocusStore
@@ -400,6 +401,7 @@ class TrialHomeFragment : BaseFragment() {
             reorder.bind(tile, true) { editFolder(key,folder,null) }
             return
         }
+        val website = HomeWebsite.decode(pkg)
         val selected = lookupApp(pkg)
         fun choose() {
             val labels = apps.map { it.label.toString() }.toTypedArray()
@@ -409,16 +411,108 @@ class TrialHomeFragment : BaseFragment() {
                     settings.edit().putString(key, apps[choice].applicationInfo.packageName).apply()
                     refreshGrid()
                 }
+                .setPositiveButton(if (website == null) "Add website" else "Edit website") { _, _ ->
+                    editWebsite(key, pkg, website)
+                }
                 .setNeutralButton(R.string.trial_clear_slot) { _, _ ->
                     settings.edit().remove(key).apply()
                     refreshGrid()
                 }
                 .setNegativeButton(android.R.string.cancel, null).show()
         }
-        val label = selected?.label?.toString() ?: getString(R.string.trial_slot, index + 1)
-        val icon = selected?.let { requireContext().homeIcon(it) }
-        val tile = gridTile(parent,label,icon) { if (selected == null) choose() else launch(selected) }
-        reorder.bind(tile, selected != null, ::choose)
+        val label = website?.let { "${it.title}, website" } ?: selected?.label?.toString()
+            ?: if (pkg == null) getString(R.string.trial_slot, index + 1) else "Unavailable shortcut, slot ${index+1}"
+        val installedIcon = website?.let { requireContext().trustedWebApps(it, apps).firstOrNull() }
+            ?.let { runCatching { it.getBadgedIcon(resources.displayMetrics.densityDpi) }.getOrNull() }
+        val icon = installedIcon ?: website?.let { websiteIcon(it.title) } ?: selected?.let { requireContext().homeIcon(it) }
+            ?: if (pkg != null) ContextCompat.getDrawable(requireContext(), android.R.drawable.ic_dialog_alert) else null
+        val tile = gridTile(parent,label,icon) {
+            when {
+                website != null -> launchWebsite(website)
+                selected != null -> launch(selected)
+                else -> choose()
+            }
+        }
+        if (website != null && installedIcon == null && tile is ImageView) {
+            val ctx = tile.context.applicationContext
+            viewLifecycleOwner.lifecycleScope.launch {
+                val bitmap = withContext(Dispatchers.IO) { SiteIcons.get(ctx,website.url) }
+                if (bitmap != null && settings.getString(key,null) == pkg) tile.setImageBitmap(bitmap)
+            }
+        }
+        reorder.bind(tile, pkg != null, ::choose)
+    }
+
+    private fun websiteIcon(title: String): android.graphics.drawable.Drawable {
+        val size = dp(54)
+        val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            textSize = size * .47f
+        }
+        val mid = size / 2f
+        canvas.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), mid * .56f, mid * .56f, paint)
+        paint.color = Color.BLACK
+        canvas.drawText(title.take(2).uppercase(), mid, mid - (paint.ascent() + paint.descent()) / 2, paint)
+        return android.graphics.drawable.BitmapDrawable(resources, bitmap)
+    }
+
+    private fun launchWebsite(website: HomeWebsite) {
+        val chrome = lookupApp(HomeWebsite.CHROME)
+        if (chrome == null) Toast.makeText(requireContext(), "Chrome unavailable", Toast.LENGTH_SHORT).show()
+        else launch(chrome, website)
+    }
+
+    private fun editWebsite(key: String, original: String?, website: HomeWebsite?) {
+        val ctx = requireContext()
+        val name = EditText(ctx).apply {
+            hint = "Name (optional)"
+            setSingleLine()
+            setText(website?.title)
+        }
+        val address = EditText(ctx).apply {
+            hint = "Website address"
+            setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            setText(website?.url)
+        }
+        val chromeOnly = android.widget.CheckBox(ctx).apply {
+            text = "Always open in Chrome"
+            isChecked = website?.chromeOnly == true
+        }
+        val fields = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            addView(name, -1, -2)
+            addView(address, -1, -2)
+            addView(chromeOnly, -1, -2)
+        }
+        val editor = AlertDialog.Builder(ctx).setTitle("Website shortcut").setView(fields)
+            .setNeutralButton("Preview", null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton("Save", null).show()
+        dialog = editor
+        fun submit(save: Boolean) {
+            val link = HomeWebsite.create(name.text.toString(), address.text.toString(), chromeOnly.isChecked)
+            if (link == null) {
+                address.error = "Enter a valid https:// or http:// address"
+            } else if (!save) {
+                editor.dismiss()
+                launchWebsite(link)
+            } else if (settings.getString(key, null) != original) {
+                editor.dismiss()
+                Toast.makeText(ctx, "Slot changed. Choose again.", Toast.LENGTH_SHORT).show()
+            } else {
+                settings.edit().putString(key,link.encode()).apply()
+                editor.dismiss()
+                refreshGrid()
+            }
+        }
+        editor.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { submit(false) }
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { submit(true) }
     }
 
     private fun lookupApp(pkg: String?) = apps.firstOrNull { it.applicationInfo.packageName == pkg }
@@ -1405,8 +1499,58 @@ class TrialHomeFragment : BaseFragment() {
         }
         row.addOnAttachStateChangeListener(listener)
         if (row.isAttachedToWindow) listener.onViewAttachedToWindow(row)
+        rotationControl()
         connectionControls()
         action(list, getString(R.string.ringtone_settings), 21) { open(Intent(Settings.ACTION_SOUND_SETTINGS)) }
+    }
+
+    private val rotationPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        page = Page.CONTROLS
+        if (isResumed && view != null) render()
+    }
+
+    private fun rotationControl() {
+        val ctx = requireContext()
+        val resolver = ctx.contentResolver
+        val key = Settings.System.ACCELEROMETER_ROTATION
+        fun enabled() = Settings.System.getInt(resolver, key, 0) == 1
+        fun label() = ctx.getString(if (enabled()) R.string.rotation_on else R.string.rotation_off)
+        fun failed() = Toast.makeText(ctx, R.string.rotation_failed, Toast.LENGTH_LONG).show()
+        val row = action(list, label(), 21) {
+            if (!Settings.System.canWrite(ctx)) {
+                dialog = AlertDialog.Builder(ctx)
+                    .setTitle(R.string.rotation_permission_title)
+                    .setMessage(R.string.rotation_permission_note)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.silent_permission_open) { _, _ ->
+                        val access = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                            android.net.Uri.fromParts("package", ctx.packageName, null))
+                        runCatching { rotationPermission.launch(access) }.onFailure { failed() }
+                    }.show()
+            } else {
+                val target = !enabled()
+                val changed = runCatching {
+                    Settings.System.putInt(resolver, key, if (target) 1 else 0) && enabled() == target
+                }.getOrDefault(false)
+                if (!changed) failed()
+            }
+        }
+        val observer = object : android.database.ContentObserver(android.os.Handler(ctx.mainLooper)) {
+            override fun onChange(selfChange: Boolean) {
+                if (row.isAttachedToWindow) row.text = label()
+            }
+        }
+        val listener = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                resolver.registerContentObserver(Settings.System.getUriFor(key), false, observer)
+                row.text = label()
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                resolver.unregisterContentObserver(observer)
+            }
+        }
+        row.addOnAttachStateChangeListener(listener)
+        if (row.isAttachedToWindow) listener.onViewAttachedToWindow(row)
     }
 
     private val bluetoothPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -1655,10 +1799,10 @@ class TrialHomeFragment : BaseFragment() {
             }.show()
     }
 
-    private fun launch(app: LauncherActivityInfo) {
+    private fun launch(app: LauncherActivityInfo, website: HomeWebsite? = null) {
         val pkg = app.applicationInfo.packageName
-        if (pkg in TrialApps.essentials || pkg == phonePackage) openApp(app)
-        else gated { openApp(app) }
+        if (pkg in TrialApps.essentials || pkg == phonePackage) openApp(app, website)
+        else gated { openApp(app, website) }
     }
 
     private fun gated(proceed: () -> Unit) {
@@ -1702,30 +1846,30 @@ class TrialHomeFragment : BaseFragment() {
         }
     }
 
-    private var pendingStreakApp: LauncherActivityInfo? = null
+    private var pendingStreakApp: Pair<LauncherActivityInfo, HomeWebsite?>? = null
     private val streakDecision = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val pending = pendingStreakApp
         pendingStreakApp = null
         if (result.resultCode == android.app.Activity.RESULT_OK && pending != null) {
             val screen = app.olauncher.data.PhoneInactivity(requireContext())
-            if (screen.interactive && !screen.locked) startApp(pending)
+            if (screen.interactive && !screen.locked) startApp(pending.first, pending.second)
         }
     }
 
-    private fun openApp(app: LauncherActivityInfo) {
+    private fun openApp(app: LauncherActivityInfo, website: HomeWebsite?) {
         val ctx = requireContext()
         if (managed && app.applicationInfo.packageName !in scoreExemptions(ctx)) {
             val earned = runCatching { focus.warningForLaunch() }.getOrNull()
             if (earned != null && ctx.getSystemService(android.media.AudioManager::class.java).mode == android.media.AudioManager.MODE_NORMAL) {
-                pendingStreakApp = app
+                pendingStreakApp = app to website
                 streakDecision.launch(StreakActivity.intent(ctx, earned))
                 return
             }
         }
-        startApp(app)
+        startApp(app, website)
     }
 
-    private fun startApp(app: LauncherActivityInfo) {
+    private fun startApp(app: LauncherActivityInfo, website: HomeWebsite?) {
         try {
             // A launch can race the install broadcast. Rebuild from the saved rules, never
             // grant a one-off exception to the tapped package.
@@ -1734,7 +1878,12 @@ class TrialHomeFragment : BaseFragment() {
             if (policy.isDeviceOwnerApp(context.packageName) && !policy.isLockTaskPermitted(app.componentName.packageName)) {
                 ManagedNavigation.refreshAfterChange(context)
             }
-            launcher.startMainActivity(app.componentName, Process.myUserHandle(), null, null)
+            if (website == null) {
+                launcher.startMainActivity(app.componentName, Process.myUserHandle(), null, null)
+            } else {
+                check(app.componentName.packageName == HomeWebsite.CHROME)
+                context.openWebsite(website)
+            }
         }
         catch (_: Exception) { Toast.makeText(requireContext(), R.string.trial_open_failed, Toast.LENGTH_LONG).show() }
     }

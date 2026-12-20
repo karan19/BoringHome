@@ -135,6 +135,11 @@
         <item quantity="one">%1$d second to decide</item>
         <item quantity="other">%1$d seconds to decide</item>
     </plurals>
+    <string name="rotation_on">Auto-rotate · On</string>
+    <string name="rotation_off">Auto-rotate · Off</string>
+    <string name="rotation_permission_title">Allow auto-rotate control?</string>
+    <string name="rotation_permission_note">Android requires permission to change system settings. Allow Boring Home, then come back and tap Auto-rotate again. Home itself stays in portrait.</string>
+    <string name="rotation_failed">Couldn’t change auto-rotate. Check your phone’s Quick settings.</string>
     <string name="silent_mode_on">Silent mode · On</string>
     <string name="silent_mode_off">Silent mode · Off</string>
     <string name="ringtone_settings">Ringtone and sound settings</string>
